@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LyrX Server - API Test</title>
+    <style>
+        :root {
+            --bg-primary: #0f0f23;
+            --bg-secondary: #1a1a2e;
+            --bg-card: #16213e;
+            --accent: #e94560;
+            --accent-hover: #ff6b6b;
+            --text-primary: #eee;
+            --text-secondary: #aaa;
+            --success: #00d26a;
+            --border: #2a2a4a;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%);
+            min-height: 100vh;
+            color: var(--text-primary);
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            background: linear-gradient(90deg, var(--accent), #ff9a8b);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 10px;
+        }
+
+        .subtitle {
+            color: var(--text-secondary);
+            font-size: 1.1rem;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            justify-content: center;
+        }
+
+        .tab {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 8px;
+            background: var(--bg-card);
+            color: var(--text-secondary);
+            cursor: pointer;
+            font-size: 1rem;
+            transition: all 0.3s;
+            border: 1px solid var(--border);
+        }
+
+        .tab:hover {
+            border-color: var(--accent);
+        }
+
+        .tab.active {
+            background: linear-gradient(135deg, var(--accent), #ff6b6b);
+            color: white;
+            border-color: transparent;
+        }
+
+        .panel-container {
+            display: none;
+        }
+
+        .panel-container.active {
+            display: block;
+        }
+
+        .card {
+            background: var(--bg-card);
+            border-radius: 16px;
+            padding: 25px;
+            margin-bottom: 20px;
+            border: 1px solid var(--border);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+        }
+
+        .card h3 {
+            color: var(--accent);
+            margin-bottom: 15px;
+            font-size: 1.2rem;
+        }
+
+        .input-row {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 15px;
+            flex-wrap: wrap;
+        }
+
+        .input-group {
+            flex: 1;
+            min-width: 200px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+        }
+
+        input,
+        select {
+            width: 100%;
+            padding: 12px 16px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--bg-secondary);
+            color: var(--text-primary);
+            font-size: 1rem;
+            transition: border-color 0.3s, box-shadow 0.3s;
+        }
+
+        input:focus,
+        select:focus {
+            outline: none;
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.2);
+        }
+
+        .btn {
+            padding: 14px 32px;
+            border: none;
+            border-radius: 8px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, var(--accent), #ff6b6b);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(233, 69, 96, 0.4);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .results-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        @media (max-width: 900px) {
+            .results-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .result-panel {
+            background: var(--bg-card);
+            border-radius: 16px;
+            padding: 20px;
+            border: 1px solid var(--border);
+            max-height: 500px;
+            overflow-y: auto;
+        }
+
+        .result-panel h3 {
+            color: var(--accent);
+            margin-bottom: 15px;
+        }
+
+        .search-result-item {
+            padding: 12px;
+            border-radius: 8px;
+            background: var(--bg-secondary);
+            margin-bottom: 10px;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: 1px solid transparent;
+        }
+
+        .search-result-item:hover {
+            border-color: var(--accent);
+            transform: translateX(5px);
+        }
+
+        .search-result-item.selected {
+            border-color: var(--success);
+            background: rgba(0, 210, 106, 0.1);
+        }
+
+        .result-title {
+            font-weight: 600;
+            margin-bottom: 4px;
+        }
+
+        .result-meta {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+        }
+
+        .source-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            background: var(--accent);
+            margin-right: 8px;
+        }
+
+        .lyric-line {
+            padding: 8px 0;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            gap: 10px;
+        }
+
+        .lyric-time {
+            color: var(--accent);
+            font-family: monospace;
+            min-width: 70px;
+        }
+
+        .lyric-text {
+            flex: 1;
+        }
+
+        .syllables {
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            margin-top: 4px;
+        }
+
+        .trans-text {
+            color: #ff9a8b;
+            font-size: 0.9rem;
+            margin-top: 4px;
+        }
+
+        .romaji-text {
+            color: #888;
+            font-size: 0.85rem;
+            margin-bottom: 2px;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: var(--text-secondary);
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 15px;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .status-bar {
+            text-align: center;
+            padding: 10px;
+            margin-bottom: 20px;
+            border-radius: 8px;
+            font-size: 0.9rem;
+        }
+
+        .status-success {
+            background: rgba(0, 210, 106, 0.2);
+            color: var(--success);
+        }
+
+        .status-error {
+            background: rgba(233, 69, 96, 0.2);
+            color: var(--accent);
+        }
+
+        .json-output {
+            background: #1e1e3f;
+            border-radius: 8px;
+            padding: 15px;
+            font-family: 'Consolas', monospace;
+            font-size: 0.85rem;
+            white-space: pre-wrap;
+            word-break: break-all;
+            max-height: 400px;
+            overflow-y: auto;
+            color: #a9dc76;
+        }
+
+        .health-status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 1.2rem;
+        }
+
+        .health-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: var(--text-secondary);
+        }
+
+        .health-dot.ok {
+            background: var(--success);
+        }
+
+        .health-dot.error {
+            background: var(--accent);
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>🎵 LyrX Server</h1>
+            <p class="subtitle">API 测试界面</p>
+        </header>
+
+        <div id="status" class="status-bar" style="display: none;"></div>
+
+        <!-- Tabs -->
+        <div class="tabs">
+            <button class="tab active" onclick="switchTab('health')">🏥 健康检查</button>
+            <button class="tab" onclick="switchTab('lyrics')">🎤 获取歌词</button>
+            <button class="tab" onclick="switchTab('search')">🔍 搜索歌曲</button>
+        </div>
+
+        <!-- Health Check Panel -->
+        <div id="health-panel" class="panel-container active">
+            <div class="card">
+                <h3>健康检查 - GET /health</h3>
+                <div class="input-row">
+                    <div class="input-group">
+                        <label>服务器地址</label>
+                        <input type="text" id="health-server" value="http://localhost:8000">
+                    </div>
+                </div>
+                <div style="text-align: center; margin-top: 20px;">
+                    <button class="btn btn-primary" onclick="checkHealth()">检查健康状态</button>
+                </div>
+            </div>
+            <div class="card">
+                <h3>响应结果</h3>
+                <div id="health-result">
+                    <p style="color: var(--text-secondary);">点击按钮检查服务器状态</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Lyrics Panel -->
+        <div id="lyrics-panel" class="panel-container">
+            <div class="card">
+                <h3>获取歌词 - POST /api/v1/lyrics</h3>
+                <div class="input-row">
+                    <div class="input-group">
+                        <label>歌曲名称 *</label>
+                        <input type="text" id="lyrics-title" placeholder="例如: 晴天" value="勇气">
+                    </div>
+                    <div class="input-group">
+                        <label>艺术家</label>
+                        <input type="text" id="lyrics-artist" placeholder="例如: 周杰伦" value="梁静茹">
+                    </div>
+                </div>
+                <div class="input-row">
+                    <div class="input-group">
+                        <label>专辑</label>
+                        <input type="text" id="lyrics-album" placeholder="可选">
+                    </div>
+                    <div class="input-group">
+                        <label>时长 (毫秒)</label>
+                        <input type="number" id="lyrics-duration" placeholder="0" value="0">
+                    </div>
+                </div>
+                <div class="input-row">
+                    <div class="input-group">
+                        <label>优先歌词源</label>
+                        <select id="lyrics-source">
+                            <option value="">自动选择最佳</option>
+                            <option value="QQMusic">QQ音乐</option>
+                            <option value="Kugou">酷狗</option>
+                            <option value="Netease">网易云</option>
+                            <option value="Lrclib">Lrclib</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label>服务器地址</label>
+                        <input type="text" id="lyrics-server" value="http://localhost:8000">
+                    </div>
+                </div>
+                <div style="text-align: center; margin-top: 20px;">
+                    <button class="btn btn-primary" onclick="fetchLyrics()" id="lyrics-btn">获取歌词</button>
+                </div>
+            </div>
+
+            <div class="results-grid">
+                <div class="result-panel" id="lyrics-match">
+                    <h3>📋 匹配信息</h3>
+                    <p style="color: var(--text-secondary);">点击获取歌词查看匹配结果</p>
+                </div>
+                <div class="result-panel" id="lyrics-content">
+                    <h3>🎤 歌词内容</h3>
+                    <p style="color: var(--text-secondary);">歌词将显示在这里</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Search Panel -->
+        <div id="search-panel" class="panel-container">
+            <div class="card">
+                <h3>搜索歌曲 - POST /api/v1/search</h3>
+                <div class="input-row">
+                    <div class="input-group">
+                        <label>搜索关键词 *</label>
+                        <input type="text" id="search-keyword" placeholder="例如: 周杰伦 晴天" value="Shape of You">
+                    </div>
+                    <div class="input-group">
+                        <label>搜索源</label>
+                        <div style="display: flex; gap: 15px; flex-wrap: wrap; padding: 10px 0;">
+                            <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                                <input type="checkbox" id="src-qq" value="QQMusic" checked style="width: auto;"> QQ音乐
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                                <input type="checkbox" id="src-kugou" value="Kugou" checked style="width: auto;"> 酷狗
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                                <input type="checkbox" id="src-netease" value="Netease" checked style="width: auto;">
+                                网易云
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                                <input type="checkbox" id="src-lrclib" value="Lrclib" checked style="width: auto;">
+                                Lrclib
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                <div class="input-row">
+                    <div class="input-group">
+                        <label>服务器地址</label>
+                        <input type="text" id="search-server" value="http://localhost:8000">
+                    </div>
+                </div>
+                <div style="text-align: center; margin-top: 20px;">
+                    <button class="btn btn-primary" onclick="searchSongs()" id="search-btn">搜索</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>🔍 搜索结果</h3>
+                <div id="search-results">
+                    <p style="color: var(--text-secondary);">输入关键词后点击搜索</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function showStatus(message, isError = false) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.className = 'status-bar ' + (isError ? 'status-error' : 'status-success');
+            status.style.display = 'block';
+            setTimeout(() => status.style.display = 'none', 3000);
+        }
+
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.panel-container').forEach(p => p.classList.remove('active'));
+            event.target.classList.add('active');
+            document.getElementById(tabName + '-panel').classList.add('active');
+        }
+
+        function formatTime(ms) {
+            const min = Math.floor(ms / 60000);
+            const sec = Math.floor((ms % 60000) / 1000);
+            const msec = Math.floor((ms % 1000) / 10);
+            return `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}.${msec.toString().padStart(2, '0')}`;
+        }
+
+        // Health Check
+        async function checkHealth() {
+            const server = document.getElementById('health-server').value;
+            const resultDiv = document.getElementById('health-result');
+
+            resultDiv.innerHTML = `<div class="loading"><div class="spinner"></div><p>检查中...</p></div>`;
+
+            try {
+                const response = await fetch(`${server}/health`);
+                const data = await response.json();
+
+                if (data.status === 'ok') {
+                    resultDiv.innerHTML = `
+                        <div class="health-status">
+                            <span class="health-dot ok"></span>
+                            <span>服务正常运行</span>
+                        </div>
+                        <div class="json-output" style="margin-top: 15px;">${JSON.stringify(data, null, 2)}</div>
+                    `;
+                    showStatus('服务器连接正常');
+                } else {
+                    throw new Error('Unexpected response');
+                }
+            } catch (e) {
+                resultDiv.innerHTML = `
+                    <div class="health-status">
+                        <span class="health-dot error"></span>
+                        <span>连接失败: ${e.message}</span>
+                    </div>
+                `;
+                showStatus('无法连接到服务器', true);
+            }
+        }
+
+        // Fetch Lyrics
+        async function fetchLyrics() {
+            const server = document.getElementById('lyrics-server').value;
+            const title = document.getElementById('lyrics-title').value.trim();
+            const artist = document.getElementById('lyrics-artist').value.trim();
+            const album = document.getElementById('lyrics-album').value.trim();
+            const duration = parseInt(document.getElementById('lyrics-duration').value) || 0;
+            const source = document.getElementById('lyrics-source').value;
+            const btn = document.getElementById('lyrics-btn');
+
+            if (!title) {
+                showStatus('请输入歌曲名称', true);
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = '获取中...';
+
+            document.getElementById('lyrics-match').innerHTML = `<h3>📋 匹配信息</h3><div class="loading"><div class="spinner"></div></div>`;
+            document.getElementById('lyrics-content').innerHTML = `<h3>🎤 歌词内容</h3><div class="loading"><div class="spinner"></div></div>`;
+
+            try {
+                const body = {
+                    title: title,
+                    artist: artist,
+                    album: album,
+                    duration_ms: duration
+                };
+                if (source) {
+                    body.prefer_sources = [source];
+                    body.force_refresh = true;
+                }
+
+                const response = await fetch(`${server}/api/v1/lyrics`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+
+                const data = await response.json();
+                console.log('Lyrics Response:', data);
+
+                // Display match info
+                if (data.match) {
+                    const m = data.match;
+                    document.getElementById('lyrics-match').innerHTML = `
+                        <h3>📋 匹配信息</h3>
+                        <div class="search-result-item selected">
+                            <span class="source-badge">${m.source}</span>
+                            <div class="result-title">${m.title}</div>
+                            <div class="result-meta">${m.artists.join(', ')}</div>
+                            <div class="result-meta">专辑: ${m.album || 'N/A'} | 时长: ${formatTime(m.duration)}</div>
+                            <div class="result-meta">匹配分数: ${(m.match_score * 100).toFixed(1)}%</div>
+                        </div>
+                        <div class="json-output" style="margin-top: 15px; max-height: 200px;">Request:\n${JSON.stringify(body, null, 2)}\n\nMatch:\n${JSON.stringify(m, null, 2)}</div>
+                    `;
+                } else {
+                    document.getElementById('lyrics-match').innerHTML = `
+                        <h3>📋 匹配信息</h3>
+                        <p style="color: var(--text-secondary);">状态: ${data.message}</p>
+                    `;
+                }
+
+                // Display lyrics
+                if (data.ok && data.lyrics && data.lyrics.main && data.lyrics.main.length > 0) {
+                    showStatus(`成功获取歌词 (来源: ${data.match?.source || 'Unknown'})`);
+                    displayLyrics(data.lyrics);
+                } else {
+                    document.getElementById('lyrics-content').innerHTML = `
+                        <h3>🎤 歌词内容</h3>
+                        <p style="color: var(--text-secondary);">${data.message || '无歌词内容'}</p>
+                    `;
+                    if (data.instrumental) {
+                        showStatus('这是一首纯音乐', false);
+                    } else {
+                        showStatus(data.message || '未找到歌词', true);
+                    }
+                }
+            } catch (error) {
+                showStatus('请求失败: ' + error.message, true);
+                document.getElementById('lyrics-match').innerHTML = `<h3>📋 匹配信息</h3><p style="color: var(--accent);">请求失败</p>`;
+                document.getElementById('lyrics-content').innerHTML = `<h3>🎤 歌词内容</h3><p style="color: var(--accent);">${error.message}</p>`;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '获取歌词';
+            }
+        }
+
+        function displayLyrics(lyricsData) {
+            const lines = lyricsData.main || [];
+            const trans = lyricsData.translation || [];
+            const romaji = lyricsData.romaji || [];
+
+            let html = `<h3>🎤 歌词内容 (${lines.length} 行)</h3>`;
+
+            lines.forEach((line, index) => {
+                const time = formatTime(line.start_time || 0);
+                const text = line.plain_text || '';
+                const syllableCount = line.syllables ? line.syllables.length : 0;
+
+                let transText = '';
+                if (trans.length > index && trans[index].plain_text) {
+                    transText = trans[index].plain_text;
+                }
+
+                let romajiText = line.phonetic_text || '';
+                if (!romajiText && romaji.length > index && romaji[index].plain_text) {
+                    romajiText = romaji[index].plain_text;
+                }
+
+                html += `
+                    <div class="lyric-line">
+                        <span class="lyric-time">[${time}]</span>
+                        <div class="lyric-text">
+                            ${romajiText ? `<div class="romaji-text">${romajiText}</div>` : ''}
+                            <div>${text}</div>
+                            ${transText ? `<div class="trans-text">${transText}</div>` : ''}
+                            ${syllableCount > 0 ? `<div class="syllables">音节: ${syllableCount} 个</div>` : ''}
+                        </div>
+                    </div>
+                `;
+            });
+
+            document.getElementById('lyrics-content').innerHTML = html;
+        }
+
+        // Search Songs
+        async function searchSongs() {
+            const server = document.getElementById('search-server').value;
+            const keyword = document.getElementById('search-keyword').value.trim();
+            const sources = [];
+            if (document.getElementById('src-qq').checked) sources.push('QQMusic');
+            if (document.getElementById('src-kugou').checked) sources.push('Kugou');
+            if (document.getElementById('src-netease').checked) sources.push('Netease');
+            if (document.getElementById('src-lrclib').checked) sources.push('Lrclib');
+            const btn = document.getElementById('search-btn');
+
+            if (!keyword) {
+                showStatus('请输入搜索关键词', true);
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = '搜索中...';
+
+            document.getElementById('search-results').innerHTML = `<div class="loading"><div class="spinner"></div><p>正在搜索...</p></div>`;
+
+            try {
+                const body = {
+                    keyword: keyword,
+                    sources: sources
+                };
+
+                const response = await fetch(`${server}/api/v1/search`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+
+                const data = await response.json();
+                console.log('Search Response:', data);
+
+                if (data.ok && data.results && data.results.length > 0) {
+                    showStatus(`找到 ${data.results.length} 条结果`);
+                    displaySearchResults(data.results);
+                } else {
+                    document.getElementById('search-results').innerHTML = `<p style="color: var(--text-secondary);">未找到结果</p>`;
+                    showStatus('未找到结果', true);
+                }
+            } catch (error) {
+                showStatus('搜索失败: ' + error.message, true);
+                document.getElementById('search-results').innerHTML = `<p style="color: var(--accent);">搜索失败: ${error.message}</p>`;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '搜索';
+            }
+        }
+
+        function displaySearchResults(results) {
+            let html = '';
+
+            results.forEach((r, index) => {
+                html += `
+                    <div class="search-result-item" onclick="selectSearchResult(${index}, this)">
+                        <span class="source-badge">${r.source}</span>
+                        <div class="result-title">${r.title}</div>
+                        <div class="result-meta">${r.artist_string || r.artists?.join(', ') || 'Unknown Artist'}</div>
+                        <div class="result-meta">
+                            专辑: ${r.album || 'N/A'} | 
+                            时长: ${formatTime(r.duration)} |
+                            ID: ${r.source_id}
+                        </div>
+                    </div>
+                `;
+            });
+
+            document.getElementById('search-results').innerHTML = html;
+        }
+
+        function selectSearchResult(index, element) {
+            document.querySelectorAll('.search-result-item').forEach(e => e.classList.remove('selected'));
+            element.classList.add('selected');
+        }
+
+        // Initial health check
+        window.onload = function () {
+            checkHealth();
+        };
+    </script>
+</body>
+
+</html>
