@@ -372,7 +372,7 @@
                 <div class="input-row">
                     <div class="input-group">
                         <label>服务器地址</label>
-                        <input type="text" id="health-server" value="http://localhost:8000">
+                        <input type="text" id="health-server" value="" placeholder="自动检测">
                     </div>
                 </div>
                 <div style="text-align: center; margin-top: 20px;">
@@ -424,7 +424,7 @@
                     </div>
                     <div class="input-group">
                         <label>服务器地址</label>
-                        <input type="text" id="lyrics-server" value="http://localhost:8000">
+                        <input type="text" id="lyrics-server" value="" placeholder="自动检测">
                     </div>
                 </div>
                 <div style="text-align: center; margin-top: 20px;">
@@ -476,7 +476,7 @@
                 <div class="input-row">
                     <div class="input-group">
                         <label>服务器地址</label>
-                        <input type="text" id="search-server" value="http://localhost:8000">
+                        <input type="text" id="search-server" value="" placeholder="自动检测">
                     </div>
                 </div>
                 <div style="text-align: center; margin-top: 20px;">
@@ -754,8 +754,14 @@
             element.classList.add('selected');
         }
 
-        // Initial health check
+        // Auto-detect server URL and initial health check
         window.onload = function () {
+            // Auto-detect server URL from current page
+            const serverUrl = window.location.origin;
+            document.getElementById('health-server').value = serverUrl;
+            document.getElementById('lyrics-server').value = serverUrl;
+            document.getElementById('search-server').value = serverUrl;
+
             checkHealth();
         };
     </script>

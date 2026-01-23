@@ -4,11 +4,14 @@ FastAPI application with lyrics endpoints.
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from typing import List
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 
 from .models import (
     LyricsRequest, LyricsResponse, 
@@ -54,6 +57,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/", response_class=HTMLResponse)
+async def root():
+    """Serve the test UI as homepage."""
+    # Get the path to test_ui.html relative to this file
+    base_dir = Path(__file__).parent.parent
+    html_path = base_dir / "test_ui.html"
+    
+    if html_path.exists():
+        return html_path.read_text(encoding="utf-8")
+    else:
+        return HTMLResponse(
+            content="<h1>LyrX Server</h1><p>API is running. Visit /health to check status.</p>",
+            status_code=200
+        )
 
 
 @app.get("/health")
