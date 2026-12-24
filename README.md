@@ -1,85 +1,83 @@
 # LyrX Server
 
-本地优先（Local-First）的多平台歌词聚合 Python 库与轻量 HTTP 服务。聚合 **QQ音乐**、**网易云音乐**、**酷狗音乐** 和 **Lrclib** 四大歌词源，支持逐字时间轴（QRC / KRC / YRC）、逐行歌词（LRC）、多语种翻译与罗马音/粤拼注音解析。
+多平台歌词聚合 Python 库与本地 HTTP 服务，支持 **QQ音乐**、**网易云音乐**、**酷狗音乐** 和 **Lrclib** 四大歌词源，提供逐字时间轴、逐行歌词、多语种翻译与罗马音/粤拼注音获取能力。
 
-v2.0 采用 **Library-First** 分层架构：核心包 `lyrx` 为零 Web 框架依赖的纯异步 Python 库，可直接嵌入脚本或应用；外层 `lyrx_server` 为轻量级本地 FastAPI 服务外壳，提供与 v1 兼容并扩展的 RESTful 接口及本地调试面板。
+既可以作为零 Web 框架依赖的纯异步 Python 库 `lyrx` 直接在代码中调用，也可以启动本地 HTTP 服务供桌面客户端跨进程调用。
 
-## 核心特性
+## 支持能力
 
-- **多平台并发聚合**：并发检索 QQMusic、Netease、Kugou、Lrclib 四大歌词源，等待所选源全部返回后综合匹配得分与实际轨道完整度择优，避免纯逐行结果抢占逐字歌词。
-- **逐字与多轨解析**：内置 QRC（TripleDES + zlib）、KRC（异或 + zlib）、YRC 与标准 LRC 解码器，统一输出毫秒级主歌词（`main`）、翻译（`translation`）与音译/罗马音（`romaji`）结构。
-- **双形态调用**：既可直接 `import lyrx` 作为纯异步 Python SDK 调用，也可启动本地 HTTP 服务供桌面歌词客户端（如 C++ 端 LyrX）跨进程访问。
-- **按需视图裁剪**：支持 `mode`（`"word"` 逐字 / `"line"` 逐行）、`include_translation` 与 `include_romaji` 开关；底层优先缓存完整逐字多轨数据，切换视图时无需重复请求上游。
-- **候选直取（Direct-ID）**：搜索接口统一返回各平台规范 `source_id`（含酷狗歌曲 Hash），支持通过 `source` + `source_id` 跳过搜索阶段，直接拉取指定候选条目的歌词。
-- **多维度匹配与防误配**：支持简繁归一、常见拉丁变音折叠、复合艺名拆分、版本标签对称校验（如 `Live`、`Remix`、`Inst.`、`Twin Ver.` 等）、未标注野翻唱过滤及纯音乐识别。
-- **本地双层缓存与请求合并**：内置内存 `TTLCache` + 本地 `SQLite`（`.lyrx_cache.db`）持久化双层缓存与 Singleflight 并发请求合并，进程重启后缓存依然有效，无需外部 Redis。
-- **透明耗时统计**：搜索与歌词接口均返回端到端总耗时 `latency_ms` 以及各上游平台独立耗时 `provider_latencies_ms`。
+- **四源并发检索与择优**：并发请求所选平台，结合歌曲信息匹配度与实际歌词轨道完整度自动择优（避免纯逐行结果抢占逐字歌词）。
+- **逐字与多轨统一解析**：原生解码 QRC、YRC、KRC 逐字歌词与标准 LRC 逐行歌词，统一输出毫秒级主歌词（`main`）、翻译（`translation`）与音译/罗马音（`romaji`）。
+- **自动匹配 + 候选直取**：支持按歌名/歌手/专辑/时长自动匹配最佳歌词，也支持先按关键词搜索候选列表，再通过 `source + source_id` 直接拉取指定条目。
+- **按需视图裁剪**：支持通过 `mode`（`"word"` 逐字 / `"line"` 逐行）、`include_translation`、`include_romaji` 控制输出轨道，无需重复请求上游。
+- **版本区分与纯音乐识别**：支持 `Live`、`Remix`、`Inst.`、`Ver.` 等版本标签对称校验、同名翻唱过滤，并自动标记伴奏/纯音乐曲目（`instrumental: true`）。
+- **本地持久化缓存与耗时统计**：内置内存 `TTLCache` + 本地 `SQLite`（`.lyrx_cache.db`）缓存，重启进程后依然有效；接口响应附带总耗时 `latency_ms` 与各源独立耗时 `provider_latencies_ms`。
 
-## 安装与快速启动
+### 支持的歌词源
+
+| 歌词源 | 原生格式 | 逐字时间轴 | 翻译 | 音译/罗马音 | 说明 |
+|---|---|---|---|---|---|
+| `QQMusic` | QRC / LRC | 支持 | 支持 | 支持 | 华语、日语、韩语曲库及罗马音/粤拼覆盖全面 |
+| `Netease` | YRC / LRC | 支持 | 支持 | 支持 | YRC 逐字、中文翻译与日语罗马音稳定 |
+| `Kugou` | KRC | 支持 | 支持 | 支持 | KRC 内嵌逐字、翻译与音译三轨数据 |
+| `Lrclib` | LRC | 不支持 | 不支持 | 不支持 | 开源歌词库，欧美曲目及纯音乐标记覆盖良好 |
+
+## 安装与启动
 
 ### 环境要求
 
 - Python 3.10+
 
-### 安装方式
-
-安装完整运行环境（核心库 + 本地 HTTP 服务）：
+### 安装
 
 ```bash
 cd lyrx-server
+
+# 方式一：安装完整依赖（核心库 + 本地 HTTP 服务）
 pip install -r requirements.txt
-```
 
-或通过 `pyproject.toml` 按需安装：
-
-```bash
-# 仅安装纯 Python 核心库 lyrx（不引入 FastAPI / Uvicorn）
+# 方式二：仅安装纯 Python 歌词库（不引入 FastAPI / Uvicorn）
 pip install .
-
-# 安装核心库 + 本地 HTTP 服务与 CLI
-pip install ".[server]"
-
-# 安装开发与离线测试依赖
-pip install -e ".[server,dev]"
 ```
 
-### 启动本地服务
+### 启动本地 HTTP 服务
 
 ```bash
 python run.py
 ```
 
-若通过 `pip install ".[server]"` 安装，也可直接运行命令行入口：
+若通过 `pip install ".[server]"` 安装，也可直接执行命令行 `lyrx-server`。服务默认监听 `http://127.0.0.1:8000`：
 
-```bash
-lyrx-server --host 127.0.0.1 --port 8000
-```
-
-启动后默认监听 `http://127.0.0.1:8000`：
-
-- **本地调试面板**：`http://127.0.0.1:8000/`（支持关键词搜索、候选一键直取、参数开关验证与原始 JSON 查看）
-- **交互式 API 文档**：`http://127.0.0.1:8000/docs`
+- **内置网页测试面板**：`http://127.0.0.1:8000/`
+- **OpenAPI 接口文档**：`http://127.0.0.1:8000/docs`
 - **健康检查**：`http://127.0.0.1:8000/health`
 
-### CLI 参数与环境变量
+### 内置网页测试面板（Test UI）
+
+启动本地服务后，浏览器直接打开 `http://127.0.0.1:8000/` 即可进入内置网页测试界面；也可以直接在本地用浏览器打开仓库根目录的 `test_ui.html` 文件，在页面右上角填入服务地址（默认 `http://127.0.0.1:8000`）并点击 **检查** 验证服务连接。
+
+测试面板包含两个功能页：
+1. **搜索歌曲 (`/api/v1/search`)**：输入关键词并勾选目标源并发搜索，查看候选歌曲的时长、匹配度及各源响应耗时；点击任意结果右侧的 **加载歌词** 即可通过 `source + source_id` 直取该条目歌词。
+2. **获取歌词 (`/api/v1/lyrics`)**：填写歌曲名称（必填）及歌手、专辑、时长等可选信息，切换 `逐字 (word)` / `逐行 (line)`、翻译、音译与强制刷新开关，左侧查看命中曲目与各源耗时，右侧预览多轨歌词时间轴或切换查看 **原始 JSON**。
+
+### 启动参数与环境变量
 
 | CLI 参数 | 环境变量 | 默认值 | 说明 |
 |---|---|---|---|
-| `--host` | `LYRX_HOST` | `127.0.0.1` | 监听地址（局域网共享可设为 `0.0.0.0`） |
+| `--host` | `LYRX_HOST` | `127.0.0.1` | 监听地址（局域网访问可传 `--host 0.0.0.0`） |
 | `--port` | `LYRX_PORT` | `8000` | 监听端口 |
-| `--reload` | `LYRX_DEBUG` | `false` | 开启开发热重载 |
-| `--cache-db` | `LYRX_CACHE_DB_PATH` | `.lyrx_cache.db` | 本地 SQLite 缓存文件路径（设为空字符串则禁用落盘） |
-| `--no-disk-cache` | 无 | `false` | 禁用 SQLite 持久化，仅使用内存 `TTLCache` |
-| 无 | `LYRX_TIMEOUT` | `10.0` | 单次上游 HTTP 请求超时时间（秒） |
+| `--reload` | `LYRX_DEBUG` | `false` | 开启热重载 |
+| `--cache-db` | `LYRX_CACHE_DB_PATH` | `.lyrx_cache.db` | 本地 SQLite 缓存路径（设为空字符串则禁用落盘） |
+| `--no-disk-cache` | 无 | `false` | 禁用 SQLite 持久化，仅使用内存缓存 |
+| 无 | `LYRX_TIMEOUT` | `10.0` | 单次上游请求超时时间（秒） |
 | 无 | `LYRX_MATCH_THRESHOLD` | `0.60` | 自动匹配最低分数阈值（`0.0` ~ `1.0`） |
 | 无 | `LYRX_DEFAULT_SOURCES` | `QQMusic,Netease,Kugou,Lrclib` | 默认歌词源列表（英文逗号分隔） |
 | 无 | `LYRX_CACHE_TTL` | `604800` | 缓存有效期（秒，默认 7 天） |
 | 无 | `LYRX_CACHE_MAX_SIZE` | `2000` | 内存缓存最大条目数 |
-| 无 | `LYRX_USER_AGENT` | `LyrX/2.0 (Python)` | 请求上游开放接口时的自定义 User-Agent |
 
-## Python SDK 用法
+## Python 调用方式
 
-不启动 HTTP 服务时，可直接在异步 Python 代码中使用 `LyrxClient`：
+不启动 HTTP 服务时，可直接在异步 Python 代码中调用 `LyrxClient`：
 
 ```python
 import asyncio
@@ -89,26 +87,28 @@ from lyrx import LyrxClient, LyrxSettings
 async def main() -> None:
     settings = LyrxSettings(cache_db_path=".lyrx_cache.db")
     async with LyrxClient(settings) as client:
-        # 1. 按歌曲元数据自动匹配最佳逐字歌词
+        # 1. 按歌曲元数据自动匹配最佳歌词
         result = await client.get_lyrics(
             title="晴天",
             artist="周杰伦",
             album="叶惠美",
             duration_ms=269000,
-            mode="word",               # "word" 保留逐字 syllables，"line" 仅输出逐行文本
+            prefer_sources=["QQMusic", "Netease", "Kugou", "Lrclib"],
+            mode="word",               # "word" 保留逐字 syllables，"line" 仅保留整行时间轴
             include_translation=True,
             include_romaji=True,
+            force_refresh=False,
         )
         if result.ok and result.lyrics:
-            print(f"命中平台: {result.match.source} (score={result.match.match_score})")
-            print(f"主歌词行数: {len(result.lyrics.main)}, 耗时: {result.latency_ms} ms")
+            print(f"命中: {result.match.source} ({result.match.match_score}), 耗时: {result.latency_ms} ms")
+            print(f"主歌词行数: {len(result.lyrics.main)}")
 
-        # 2. 关键词并发搜索
+        # 2. 按关键词并发搜索候选歌曲
         candidates = await client.search("周杰伦 晴天", sources=["QQMusic", "Netease"])
         for item in candidates[:3]:
             print(item.source, item.source_id, item.title, item.artist_string, item.match_score)
 
-        # 3. 通过搜索得到的 (source, source_id) 直接拉取指定候选歌词
+        # 3. 按 (source, source_id) 直接拉取指定候选歌词
         if candidates:
             picked = candidates[0]
             direct = await client.get_lyrics_by_id(
@@ -117,35 +117,32 @@ async def main() -> None:
                 title=picked.title,
                 artist=picked.artist_string,
                 duration_ms=picked.duration,
+                mode="word",
             )
-            print("直取状态:", direct.message)
+            print("直取结果:", direct.message)
 
 
 asyncio.run(main())
 ```
 
-## HTTP API 文档
+## HTTP API 调用说明
 
 - **Base URL**: `http://127.0.0.1:8000`
 - **Content-Type**: `application/json`
 
-### 端点总览
+### 接口列表
 
 | 端点 | 方法 | 描述 |
 |---|---|---|
-| `/` | GET | 本地开发者调试面板（`test_ui.html`） |
-| `/health` | GET | 服务健康检查 |
-| `/api/v1/sources` | GET | 获取已注册的歌词源列表及描述 |
-| `/api/v1/search` | POST | 按关键词并发搜索歌曲候选列表 |
-| `/api/v1/lyrics` | POST | 自动匹配最佳歌词，或按 `source + source_id` 直取指定歌词 |
+| `/` | GET | 内置网页测试面板（`test_ui.html`） |
+| `/health` | GET | 健康检查 |
+| `/api/v1/sources` | GET | 获取可用歌词源列表 |
+| `/api/v1/search` | POST | 按关键词并发搜索歌曲 |
+| `/api/v1/lyrics` | POST | 自动匹配最佳歌词，或按 `source + source_id` 直取歌词 |
 
-### 1. 健康检查
+### 1. 健康检查 (`GET /health`)
 
-```http
-GET /health
-```
-
-响应示例：
+响应：
 
 ```json
 {
@@ -154,13 +151,9 @@ GET /health
 }
 ```
 
-### 2. 获取可用歌词源列表
+### 2. 获取可用歌词源 (`GET /api/v1/sources`)
 
-```http
-GET /api/v1/sources
-```
-
-响应示例：
+响应：
 
 ```json
 {
@@ -173,16 +166,11 @@ GET /api/v1/sources
 }
 ```
 
-### 3. 搜索歌曲
+### 3. 搜索歌曲 (`POST /api/v1/search`)
 
-使用关键词在指定歌词源中并发搜索候选歌曲，结果按关键词相关度 `match_score` 降序排列。所有平台均返回可直接用于 `/api/v1/lyrics` 直取的 `source_id`。
+使用关键词并发搜索指定歌词源，结果按 `match_score` 降序排列，每条结果均携带可直接传给 `/api/v1/lyrics` 的 `source` 与 `source_id`。
 
-```http
-POST /api/v1/search
-Content-Type: application/json
-```
-
-请求体示例：
+请求体：
 
 ```json
 {
@@ -191,10 +179,10 @@ Content-Type: application/json
 }
 ```
 
-| 字段 | 类型 | 必填 | 默认值 | 描述 |
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `keyword` | string | 是 | 无 | 搜索关键词（如歌名，或 `歌手 歌名`） |
-| `sources` | string[] | 否 | 全部 4 个源 | 指定参与并发搜索的歌词源列表 |
+| `keyword` | string | 是 | 无 | 搜索关键词（歌名，或 `歌手 歌名`） |
+| `sources` | string[] | 否 | 全部 4 个源 | 要检索的歌词源列表 |
 
 响应示例：
 
@@ -228,16 +216,11 @@ Content-Type: application/json
 }
 ```
 
-### 4. 获取歌词（主接口）
+### 4. 获取歌词 (`POST /api/v1/lyrics`)
 
-支持两种工作模式：
-1. **元数据自动匹配**：传入 `title`（必填）以及可选的 `artist`、`album`、`duration_ms`，并发检索 `prefer_sources` 后自动返回最优匹配歌词。
-2. **指定候选直取**：同时传入 `source` 与 `source_id`（例如来自 `/api/v1/search` 的搜索结果），直接跳过搜索拉取该条目歌词。
-
-```http
-POST /api/v1/lyrics
-Content-Type: application/json
-```
+支持两种调用方式：
+- **自动匹配模式**：提供 `title`（必填）及可选的 `artist`、`album`、`duration_ms`，服务并发检索后自动挑选最优歌词。
+- **候选直取模式**：同时提供 `source` 和 `source_id`（例如取自 `/api/v1/search` 返回项），跳过搜索直接获取该曲目歌词。
 
 自动匹配请求示例：
 
@@ -270,24 +253,24 @@ Content-Type: application/json
 }
 ```
 
-#### 请求字段说明
+#### 请求参数
 
-| 字段 | 类型 | 必填 | 默认值 | 描述 |
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
 | `title` | string | 条件必填 | `""` | 歌曲名称（未提供 `source + source_id` 时必填） |
-| `artist` | string | 否 | `""` | 艺术家名称（建议填写以过滤同名翻唱与异曲） |
+| `artist` | string | 否 | `""` | 歌手名称（建议提供，用于过滤同名异曲与翻唱） |
 | `album` | string | 否 | `""` | 专辑名称 |
-| `duration_ms` | integer | 否 | `0` | 歌曲时长（毫秒，`0` 表示不限制时长，提供后可显著区分电台版/现场版） |
-| `position_ms` | integer | 否 | `0` | 当前播放进度（毫秒，预留兼容字段） |
-| `prefer_sources` | string[] | 否 | 全部 4 个源 | 允许参与检索的歌词源及同分平局时的优先级顺序 |
-| `source` | string \| null | 否 | `null` | 直取模式下的目标平台名称（需与 `source_id` 同时提供） |
-| `source_id` | string \| null | 否 | `null` | 直取模式下的平台歌曲 ID 或酷狗歌曲 Hash |
-| `mode` | `"word"` \| `"line"` | 否 | `"word"` | `"word"` 返回逐字 `syllables`；`"line"` 清空 `syllables` 仅保留整行时间轴 |
-| `include_translation` | boolean | 否 | `true` | 是否在响应中包含翻译轨道 `lyrics.translation` |
-| `include_romaji` | boolean | 否 | `true` | 是否在响应中包含音译/罗马音轨道 `lyrics.romaji` |
-| `force_refresh` | boolean | 否 | `false` | 是否忽略本地缓存强制重新请求上游 |
+| `duration_ms` | integer | 否 | `0` | 歌曲时长（毫秒，`0` 表示不限制时长） |
+| `position_ms` | integer | 否 | `0` | 当前播放位置（毫秒，兼容保留字段） |
+| `prefer_sources` | string[] | 否 | 全部 4 个源 | 允许参与检索的歌词源及同分时的优先级 |
+| `source` | string \| null | 否 | `null` | 直取模式的目标平台名（需与 `source_id` 同时传入） |
+| `source_id` | string \| null | 否 | `null` | 直取模式的平台歌曲 ID 或酷狗歌曲 Hash |
+| `mode` | `"word"` \| `"line"` | 否 | `"word"` | `"word"` 返回逐字 `syllables`，`"line"` 仅返回整行时间轴 |
+| `include_translation` | boolean | 否 | `true` | 是否返回翻译轨道 `lyrics.translation` |
+| `include_romaji` | boolean | 否 | `true` | 是否返回音译/罗马音轨道 `lyrics.romaji` |
+| `force_refresh` | boolean | 否 | `false` | 是否跳过本地缓存强制刷新 |
 
-#### 成功响应示例
+#### 响应示例
 
 ```json
 {
@@ -333,99 +316,31 @@ Content-Type: application/json
 }
 ```
 
-#### 响应顶层字段
+#### 响应字段与歌词结构
 
-| 字段 | 类型 | 描述 |
+| 字段 | 类型 | 说明 |
 |---|---|---|
-| `ok` | boolean | 请求处理是否成功（纯音乐或无歌词但匹配到曲目时亦为 `true`，未命中曲目或上游拉取失败为 `false`） |
-| `message` | string | 状态标识：`matched`（命中新歌词）、`cached`（命中本地缓存）、`instrumental`（纯音乐）、`no_match`（未匹配到曲目）、`no_lyrics`（曲目暂无歌词）、`fetch_error`（直取上游异常） |
-| `match` | MatchInfo \| null | 命中的目标歌曲元数据与匹配分 |
-| `lyrics` | LyricsData \| null | 多轨歌词数据（纯音乐或未命中时为 `null`） |
-| `instrumental` | boolean | 是否识别为纯音乐 / 伴奏曲目 |
-| `latency_ms` | number | 本次请求端到端总耗时（毫秒） |
-| `provider_latencies_ms` | object | 各上游歌词源网络耗时明细（毫秒；命中本地缓存时为空对象 `{}`） |
-
-#### 歌词数据结构（`LyricsData` / `LyricLine` / `LyricSyllable`）
-
-| 层级与字段 | 类型 | 描述 |
-|---|---|---|
-| `lyrics.main` | LyricLine[] | 主歌词行列表 |
-| `lyrics.translation` | LyricLine[] | 翻译歌词行列表（`include_translation=false` 时为空数组） |
-| `lyrics.romaji` | LyricLine[] | 罗马音/粤拼注音行列表（`include_romaji=false` 时为空数组） |
-| `LyricLine.start_time` | integer | 当前行起始时间（毫秒） |
-| `LyricLine.duration` | integer | 当前行持续时间（毫秒） |
-| `LyricLine.plain_text` | string | 当前行完整文本 |
+| `ok` | boolean | 请求是否成功（命中歌词、纯音乐或曲目暂无歌词时为 `true`，未匹配到曲目或直取异常时为 `false`） |
+| `message` | string | 状态值：`matched`（新命中）、`cached`（命中缓存）、`instrumental`（纯音乐）、`no_match`（无匹配）、`no_lyrics`（曲目无歌词）、`fetch_error`（直取失败） |
+| `match` | MatchInfo \| null | 命中的歌曲信息与 `match_score` |
+| `lyrics` | LyricsData \| null | 包含 `main`、`translation`、`romaji` 三个 `LyricLine[]` 数组（纯音乐或未命中时为 `null`） |
+| `instrumental` | boolean | 是否为纯音乐 / 伴奏 |
+| `latency_ms` | number | 本次请求总耗时（毫秒） |
+| `provider_latencies_ms` | object | 各歌词源网络耗时明细（毫秒；命中本地缓存时为 `{}`） |
+| `LyricLine.start_time` | integer | 歌词行起始时间（毫秒） |
+| `LyricLine.duration` | integer | 歌词行持续时间（毫秒） |
+| `LyricLine.plain_text` | string | 整行歌词文本 |
 | `LyricLine.phonetic_text` | string \| null | 整行注音文本（如有） |
-| `LyricLine.syllables` | LyricSyllable[] | 逐字时间轴列表（仅逐字源且 `mode="word"` 时非空） |
-| `LyricSyllable.start_time` | integer | 单字/音节绝对起始时间（毫秒） |
-| `LyricSyllable.duration` | integer | 单字/音节持续时间（毫秒） |
-| `LyricSyllable.text` | string | 单字/音节文本 |
-| `LyricSyllable.phonetic_text` | string \| null | 单字/音节注音（如有） |
+| `LyricLine.syllables` | LyricSyllable[] | 逐字时间轴列表，每项含 `start_time`、`duration`、`text`、`phonetic_text` |
 
-## 支持的歌词源
+## 致谢与参考
 
-| 歌词源 | 原生格式 | 逐字时间轴 | 翻译 | 音译/罗马音 | 特点说明 |
-|---|---|---|---|---|---|
-| `QQMusic` | QRC / LRC | 支持 | 支持 | 支持 | 华语、日语、韩语曲库及罗马音/粤拼覆盖全面 |
-| `Netease` | YRC / LRC | 支持 | 支持 | 支持 | YRC 逐字、中文翻译与日语罗马音质量稳定 |
-| `Kugou` | KRC | 支持 | 支持 | 支持 | KRC 内嵌逐字、翻译与音译三轨 JSON 数据 |
-| `Lrclib` | LRC | 不支持 | 不支持 | 不支持 | 开源歌词库，欧美曲目及纯音乐标记（`instrumental`）覆盖良好 |
+本项目在多平台歌词解密、逐字时间轴解析与曲目匹配设计上参考了 [WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) 的实现，特此致谢。
 
-## 架构与项目结构
+## 免责声明
 
-项目内部遵循严格的单向分层依赖（`L0 -> L1 -> L2 -> L3`），底层 `lyrx/core` 由单元测试通过 AST 静态检查保证零网络与零框架依赖：
+本项目仅用于个人学习、歌词时间轴格式研究与本地客户端互操作，不提供任何公网在线服务，不包含任何绕过平台付费或账号鉴权的机制，也不存储或分发任何受版权保护的音乐及歌词内容。所有歌词数据的著作权均归各音乐平台及原权利人所有，请勿将本项目用于任何商业用途或大规模自动化抓取。
 
-```text
-lyrx-server/
-├── pyproject.toml                  # 包构建配置（支持 pip install . 与 .[server]）
-├── requirements.txt                # 完整本地服务依赖清单
-├── run.py                          # 本地快速启动入口
-├── test_ui.html                    # 本地开发者调试面板（GET /）
-├── lyrx/                           # 纯异步 Python 核心库（零 FastAPI 依赖）
-│   ├── __init__.py                 # 公共导出接口
-│   ├── settings.py                 # L2 运行时配置与 LYRX_* 环境变量解析
-│   ├── cache.py                    # L2 内存 TTLCache + SQLite 本地双层缓存
-│   ├── client.py                   # L2 LyrxClient 并发编排、择优、直取与 Singleflight
-│   ├── exceptions.py               # 领域异常类型定义
-│   ├── core/                       # L0 纯算法与数据契约层（零 I/O）
-│   │   ├── models.py               # Pydantic v2 核心模型
-│   │   ├── matcher.py              # 多语种归一化、版本对称惩罚与关键词评分
-│   │   ├── normalizer.py           # 多源歌词统一组装、纯音乐检测与视图投影
-│   │   └── codecs/                 # 歌词解密与解析器（aes / des / qrc / krc / yrc / lrc）
-│   └── providers/                  # L1 平台异步 HTTP 适配器（qq / netease / kugou / lrclib）
-├── lyrx_server/                    # L3 轻量本地 HTTP 服务外壳
-│   ├── app.py                      # FastAPI 应用工厂与路由挂载
-│   ├── cli.py                      # lyrx-server 命令行参数解析
-│   └── schemas.py                  # HTTP 请求与响应 Schema
-├── tests/                          # 离线确定性单元测试套件
-│   ├── fixtures/samples.py         # 合成加密样本（QRC / KRC / YRC / LRC）
-│   ├── test_phase0_contract.py     # API Schema 契约测试
-│   ├── test_phase1_core.py         # 编解码器、匹配器与 L0 零 I/O AST 守卫测试
-│   ├── test_phase2_providers.py    # Mock Transport 下的各平台协议与异常处理测试
-│   ├── test_phase3_client.py       # 并发择优、双层缓存持久化与 Singleflight 测试
-│   ├── test_phase4_server.py       # FastAPI 端点与 Direct-ID 直取集成测试
-│   └── test_phase5_optimizations.py# 复杂版本标签、多语种边界与视图裁剪回归测试
-└── scripts/                        # 在线真实曲库回归与延迟基准脚本
-    ├── benchmark_lyrics.py         # 基础代表性曲目四源延迟与覆盖率测试
-    ├── benchmark_hard14.py         # 14 首跨语种/版本易混曲目在线对抗测试
-    ├── benchmark_edge_and_inst.py  # 纯音乐、罕见符号歌名与同名野翻唱边界测试
-    └── benchmark_final_regression.py # 26 首全量曲目端到端回归套件
-```
+## 开源协议
 
-## 测试与回归验证
-
-运行离线单元测试（无需联网，默认覆盖全部 37 项编解码、匹配评分、缓存与接口契约测试）：
-
-```bash
-pytest -q
-```
-
-运行在线真实曲库全量回归测试（需联网访问四大上游歌词源）：
-
-```bash
-python scripts/benchmark_final_regression.py
-```
-
-## License
-
-MIT
+本项目基于 [Apache License 2.0](LICENSE) 协议开源。
