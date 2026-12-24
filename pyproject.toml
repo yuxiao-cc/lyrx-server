@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lyrx"
+version = "2.0.0"
+description = "Local-first multi-platform lyrics aggregation library and thin HTTP server"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.25.0",
+    "pydantic>=2.5.0",
+    "pycryptodome>=3.19.0",
+    "zhconv>=1.4.3",
+    "cachetools>=5.3.0",
+]
+
+[project.optional-dependencies]
+server = [
+    "fastapi>=0.104.0",
+    "uvicorn>=0.24.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+]
+
+[project.scripts]
+lyrx-server = "lyrx_server.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["lyrx*", "lyrx_server*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

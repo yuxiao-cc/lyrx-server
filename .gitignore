@@ -25,6 +25,7 @@ Thumbs.db
 # Local env files
 .env
 .env.local
+.lyrx_cache.db*
 
 # Vercel
 .vercel
