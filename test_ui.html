@@ -89,12 +89,20 @@
         input[type="text"],
         input[type="number"],
         select {
-            padding: 7px 10px;
+            height: 34px;
+            padding: 0 10px;
             border: 1px solid var(--border);
             border-radius: 4px;
             background: var(--input-bg);
             color: var(--text);
             font-size: 13px;
+        }
+
+        input[type="checkbox"] {
+            width: 15px;
+            height: 15px;
+            margin: 0;
+            cursor: pointer;
         }
 
         input:focus,
@@ -114,7 +122,11 @@
         }
 
         .tab {
-            padding: 7px 14px;
+            height: 34px;
+            padding: 0 14px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             border: 1px solid var(--border);
             border-radius: 4px;
             background: var(--panel);
@@ -149,12 +161,14 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            min-height: 34px;
             margin-bottom: 12px;
         }
 
         .card-header h3 {
             font-size: 14px;
             font-weight: 600;
+            line-height: 1.2;
         }
 
         .form-grid {
@@ -206,14 +220,19 @@
         .check-label {
             display: inline-flex;
             align-items: center;
-            gap: 5px;
+            gap: 6px;
             font-size: 13px;
+            line-height: 1;
             cursor: pointer;
             user-select: none;
         }
 
         .btn {
-            padding: 7px 16px;
+            height: 34px;
+            padding: 0 16px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             border-radius: 4px;
             border: 1px solid var(--border);
             background: var(--input-bg);
@@ -241,7 +260,26 @@
             display: grid;
             grid-template-columns: 340px 1fr;
             gap: 14px;
-            align-items: start;
+            align-items: stretch;
+        }
+
+        .workspace-grid > .card {
+            margin-bottom: 0;
+            min-height: 220px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .workspace-grid > .card > .lyrics-scroll,
+        .workspace-grid > .card > .json-box {
+            flex: 1;
+        }
+
+        .workspace-grid .empty {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
 
         @media (max-width: 860px) {
@@ -506,12 +544,12 @@
         <!-- 搜索歌曲 -->
         <div id="search-panel" class="panel-container">
             <div class="card">
-                <div style="display: flex; gap: 12px; align-items: end; flex-wrap: wrap;">
+                <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
                     <div class="field" style="flex: 1; min-width: 240px;">
                         <label>关键词 *</label>
                         <input type="text" id="search-keyword" placeholder="歌名 / 歌手" onkeydown="if(event.key==='Enter') searchSongs()">
                     </div>
-                    <div class="check-group" style="padding-bottom: 6px;">
+                    <div class="check-group" style="height: 34px;">
                         <span class="group-label">搜索源:</span>
                         <label class="check-label"><input type="checkbox" class="srch-src" value="QQMusic" checked> QQMusic</label>
                         <label class="check-label"><input type="checkbox" class="srch-src" value="Netease" checked> Netease</label>
