@@ -521,10 +521,25 @@ class LyrxClient:
                 )
 
             if lyrics_data and lyrics_data.main:
-                has_words = any(bool(ln.syllables) for ln in lyrics_data.main)
+                is_truncated_stub = (
+                    len(lyrics_data.main) <= 3 and len(lyrics_data.translation) >= 10
+                )
+                has_words = (not is_truncated_stub) and any(
+                    bool(ln.syllables) for ln in lyrics_data.main
+                )
                 has_trans = bool(lyrics_data.translation)
                 has_roma = bool(lyrics_data.romaji)
-                fetched_pool.append((match_info, lyrics_data, has_words, has_trans, has_roma, prio_rank))
+                fetched_pool.append(
+                    (
+                        match_info,
+                        lyrics_data,
+                        has_words,
+                        has_trans,
+                        has_roma,
+                        prio_rank,
+                        is_truncated_stub,
+                    )
+                )
 
                 remaining_comp = [
                     c for c, _ in qualified[idx + 1 :] if c.match_score >= competitive_floor
@@ -539,12 +554,13 @@ class LyrxClient:
                     and not has_trans
                     and any(c.has_translation for c in remaining_comp)
                 )
-                if not missing_words and not missing_trans:
+                if not is_truncated_stub and not missing_words and not missing_trans:
                     break
 
         if fetched_pool:
             fetched_pool.sort(
                 key=lambda item: (
+                    0 if item[6] else 1,
                     1 if (mode == "word" and item[2]) else 0,
                     (1 if (include_translation and item[3]) else 0)
                     + (1 if (include_romaji and item[4]) else 0),
@@ -553,7 +569,7 @@ class LyrxClient:
                 ),
                 reverse=True,
             )
-            best_match, best_lyrics, best_has_words, _, _, _ = fetched_pool[0]
+            best_match, best_lyrics, best_has_words, _, _, _, _ = fetched_pool[0]
             target_cache_key = word_key if (best_has_words or mode == "word") else line_key
             self.cache.set(target_cache_key, (best_match, best_lyrics, False))
             return LyricResult(

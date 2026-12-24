@@ -121,6 +121,65 @@ def test_matcher_handles_bilingual_artist_aliases_and_combined_prefix():
     assert calculate_score(jay_req, jay_cand) >= 0.95
 
 
+def test_qrc_xml_unescaped_double_quotes_do_not_truncate_lyrics():
+    from lyrx.core.codecs.qrc import extract_qrc_xml_content, parse_qrc
+
+    raw_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<QrcInfos><LyricInfo LyricCount="1">'
+        '<Lyric_1 LyricType="1" LyricContent="'
+        '[0,1000]봄(0,500)날(500,500)\n'
+        '[1000,1500]词(1000,300)：(1300,200)"hitman" bang(1500,1000)\n'
+        '[3000,2000]보(3000,500)고(3500,500) 싶(4000,500)다(4500,500)\n'
+        '"/>'
+        "</LyricInfo></QrcInfos>"
+    )
+    extracted = extract_qrc_xml_content(raw_xml)
+    parsed = parse_qrc(extracted)
+    assert len(parsed.main) == 3
+    assert parsed.main[2].plain_text == "보고 싶다"
+
+
+def test_matcher_named_twin_ver_compound_gem_artist_and_latin_diacritics():
+    # 1) Cupid (Twin Ver.) matches 'Cupid - Twin Ver.' and rejects plain Korean 'Cupid'
+    twin_req = TrackMetadata(
+        title="Cupid (Twin Ver.)",
+        artist="FIFTY FIFTY",
+        album="The Beginning: Cupid",
+        duration=174253,
+    )
+    qq_twin = SearchResult(
+        title="Cupid - Twin Ver.",
+        artists=["FIFTY FIFTY"],
+        album="The Beginning",
+        duration=174000,
+    )
+    kr_plain = SearchResult(
+        title="Cupid",
+        artists=["FIFTY FIFTY"],
+        album="The Beginning: Cupid",
+        duration=174253,
+    )
+    assert "ver:twin" in extract_version_tags("Cupid (Twin Ver.)")
+    assert "ver:twin" in extract_version_tags("Cupid - Twin Ver.")
+    assert calculate_score(twin_req, qq_twin) >= 0.88
+    assert calculate_score(twin_req, kr_plain) < 0.60
+
+    # 2) Compound bilingual stage name: '邓紫棋' matches 'G.E.M.邓紫棋'
+    gem_req = TrackMetadata(title="泡沫 (Live)", artist="邓紫棋", duration=297000)
+    gem_cand = SearchResult(title="泡沫 (Live)", artists=["G.E.M.邓紫棋"], duration=273000)
+    assert calculate_score(gem_req, gem_cand) >= 0.65
+
+    # 3) Latin diacritic folding: 'Senorita' == 'Señorita' without breaking Japanese Kana dakuten ('が' != 'か')
+    sen_req = TrackMetadata(title="Senorita", artist="Shawn Mendes, Camila Cabello", duration=190960)
+    sen_cand = SearchResult(title="Señorita", artists=["Shawn Mendes", "Camila Cabello"], duration=191000)
+    assert calculate_score(sen_req, sen_cand) == 1.0
+
+    kana_req = TrackMetadata(title="かがみ", artist="Test", duration=100000)
+    kana_diff = SearchResult(title="かかみ", artists=["Test"], duration=100000)
+    assert calculate_score(kana_req, kana_diff) < 1.0
+
+
 # ---------------------------------------------------------------------------
 # 3. Track-Completeness Upgrade, View Projection Switches & Latency Fields
 # ---------------------------------------------------------------------------

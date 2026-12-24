@@ -26,7 +26,10 @@ QQ_KEY = b"!@#)(*$%123ZXC!@!@#)(NHL"
 _CONTENT_RE = re.compile(r"<content[^>]*><!\[CDATA\[(.*?)\]\]></content>", re.DOTALL)
 _TRANS_RE = re.compile(r"<contentts[^>]*><!\[CDATA\[(.*?)\]\]></contentts>", re.DOTALL)
 _ROMA_RE = re.compile(r"<contentroma[^>]*><!\[CDATA\[(.*?)\]\]></contentroma>", re.DOTALL)
-_LYRIC_ATTR_RE = re.compile(r'<Lyric_1[^>]*?LyricContent="([^"]*)"', re.DOTALL)
+_LYRIC_ATTR_RE = re.compile(
+    r'<Lyric_1\b[^>]*?\bLyricContent="(.*?)"(?=\s*(?:/>|>|\b[A-Za-z_][A-Za-z0-9_]*="))',
+    re.DOTALL,
+)
 
 _LINE_TIME_RE = re.compile(r"\[(\d+),(\d+)\]")
 _SYLLABLE_RE = re.compile(r"(.*?)\((\d+),(\d+)\)")

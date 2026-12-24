@@ -88,6 +88,53 @@ _VERSION_TAG_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 
 _HARD_REJECT_TAGS = {"cover", "instrumental"}
 
+# Generic "<Qualifier> Ver." / "<Qualifier> Version" detector (e.g. "Twin Ver.", "Club Version")
+_NAMED_VER_RE = re.compile(r"\b([a-z0-9]{2,15})\s+ver(?:sion|\.)?(?=\b|$)", re.IGNORECASE)
+_NAMED_VER_IGNORED = {
+    "album",
+    "original",
+    "studio",
+    "single",
+    "explicit",
+    "clean",
+    "remastered",
+    "remaster",
+    "full",
+}
+_NAMED_VER_ALREADY_TYPED = {
+    "acoustic",
+    "piano",
+    "jp",
+    "japanese",
+    "kr",
+    "korean",
+    "en",
+    "english",
+    "cn",
+    "chinese",
+    "mandarin",
+    "cantonese",
+    "short",
+    "tv",
+    "live",
+    "instrumental",
+}
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
+_LATIN_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def _strip_latin_diacritics(text: str) -> str:
+    """Fold accents on Latin letters (ñ->n, É->E) without decomposing Japanese Kana dakuten."""
+    out: List[str] = []
+    for ch in text:
+        code = ord(ch)
+        if (0x00C0 <= code <= 0x024F) or (0x1E00 <= code <= 0x1EFF):
+            decomposed = unicodedata.normalize("NFKD", ch)
+            out.extend(c for c in decomposed if unicodedata.category(c) != "Mn")
+        else:
+            out.append(ch)
+    return "".join(out)
+
 
 def to_simplified(text: str) -> str:
     """Convert traditional Chinese to simplified Chinese and apply Unicode NFKC."""
@@ -100,24 +147,28 @@ def to_simplified(text: str) -> str:
 
 
 def fold_punctuation(text: str) -> str:
-    """Normalize case, simplified script, apostrophes, and punctuation spacing."""
+    """Normalize case, simplified script, Latin diacritics, apostrophes, and punctuation spacing."""
     if not text:
         return ""
-    s = to_simplified(text).lower()
+    s = _strip_latin_diacritics(to_simplified(text)).lower()
     s = _APOSTROPHE_RE.sub("", s)
     s = _PUNCT_RE.sub(" ", s)
     return _WHITESPACE_RE.sub(" ", s).strip()
 
 
 def extract_version_tags(text: str) -> Set[str]:
-    """Extract semantic recording/version tags (Live, Remix, 3D, JP Ver, Cover, etc.)."""
+    """Extract semantic recording/version tags (Live, Remix, 3D, JP Ver, Twin Ver, Cover, etc.)."""
     if not text:
         return set()
-    norm = to_simplified(text).lower()
+    norm = _strip_latin_diacritics(to_simplified(text)).lower()
     tags: Set[str] = set()
     for tag_name, pattern in _VERSION_TAG_RULES:
         if pattern.search(norm):
             tags.add(tag_name)
+    for match in _NAMED_VER_RE.finditer(norm):
+        qualifier = match.group(1).lower()
+        if qualifier not in _NAMED_VER_IGNORED and qualifier not in _NAMED_VER_ALREADY_TYPED:
+            tags.add(f"ver:{qualifier}")
     return tags
 
 
@@ -125,9 +176,10 @@ def get_core_name(name: str) -> str:
     """Extract normalized core title by stripping brackets, feat., and version suffixes."""
     if not name:
         return ""
-    result = to_simplified(name).lower()
+    result = _strip_latin_diacritics(to_simplified(name)).lower()
     result = _BRACKETS_RE.sub(" ", result)
     result = _FEAT_RE.sub(" ", result)
+    result = _NAMED_VER_RE.sub(" ", result)
     for tag_name, pattern in _VERSION_TAG_RULES:
         if tag_name in ("live", "acoustic"):
             result = pattern.sub(" ", result)
@@ -187,9 +239,21 @@ def _expand_artist_aliases(artists: Sequence[str]) -> List[Set[str]]:
                 folded_alias = fold_punctuation(bracket_content)
                 if folded_alias:
                     aliases.add(folded_alias)
-            outside = fold_punctuation(_BRACKETS_RE.sub(" ", chunk))
+            outside_raw = _BRACKETS_RE.sub(" ", chunk)
+            outside = fold_punctuation(outside_raw)
             if outside:
                 aliases.add(outside)
+                # Split compound bilingual stage names like "G.E.M.邓紫棋" or "A-Lin黄丽玲"
+                cjk_parts = _CJK_RUN_RE.findall(outside)
+                latin_parts = [tok for tok in _LATIN_TOKEN_RE.findall(outside) if tok.isascii()]
+                if cjk_parts and latin_parts:
+                    for cjk_name in cjk_parts:
+                        aliases.add(cjk_name)
+                    latin_joined = " ".join(latin_parts)
+                    latin_compact = "".join(latin_parts)
+                    if len(latin_compact) >= 2:
+                        aliases.add(latin_joined)
+                        aliases.add(latin_compact)
             if aliases:
                 entities.append(aliases)
     return entities
