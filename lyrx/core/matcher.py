@@ -478,3 +478,50 @@ def calculate_score(track: TrackMetadata, result: SearchResult) -> float:
 
     result.match_score = round(raw_ratio, 6)
     return result.match_score
+
+
+def score_keyword_result(keyword: str, result: SearchResult) -> float:
+    """
+    Score a free-text keyword search candidate (used by /api/v1/search).
+
+    Splits matched candidate artist tokens out of `keyword` when present so
+    queries like '周杰伦 晴天' or 'Shape of You Ed Sheeran' evaluate cleanly
+    as (title, artist) via calculate_score instead of capping at 71.4%.
+    """
+    kw_folded = fold_punctuation(keyword)
+    if not kw_folded:
+        result.match_score = 0.0
+        return 0.0
+
+    remaining = f" {kw_folded} "
+    matched_artists: List[str] = []
+
+    for entity_aliases in _expand_artist_aliases(result.artists):
+        # Match longest alias first so full stage names strip cleanly
+        for alias in sorted(entity_aliases, key=len, reverse=True):
+            token = f" {alias} "
+            if token in remaining:
+                remaining = remaining.replace(token, " ", 1)
+                matched_artists.append(alias)
+                break
+            # Handle CJK unspaced concatenation like "周杰伦晴天"
+            if any("\u4e00" <= c <= "\u9fff" for c in alias) and alias in remaining:
+                remaining = remaining.replace(alias, " ", 1)
+                matched_artists.append(alias)
+                break
+
+    rem_title = _WHITESPACE_RE.sub(" ", remaining).strip()
+
+    if matched_artists and rem_title:
+        return calculate_score(
+            TrackMetadata(title=rem_title, artist=", ".join(matched_artists)),
+            result,
+        )
+
+    # Pure title search (no extra unconsumed artist words in keyword)
+    name_score, diff_tags = calculate_name_score(keyword, result.title, result_artists=result.artists)
+    if name_score >= SCORE_VERY_HIGH and not diff_tags:
+        result.match_score = round(name_score / MAX_SINGLE_SCORE, 6)
+        return result.match_score
+
+    return calculate_score(TrackMetadata(title=keyword.strip()), result)

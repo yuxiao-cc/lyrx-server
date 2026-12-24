@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import httpx
 
 from .cache import CacheBackend, TieredLocalCache, make_id_cache_key, make_track_cache_key
-from .core.matcher import calculate_score
+from .core.matcher import calculate_score, score_keyword_result
 from .core.models import (
     LyricMode,
     LyricResult,
@@ -146,9 +146,8 @@ class LyrxClient:
                 continue
             all_results.extend(outcome)
 
-        dummy = TrackMetadata(title=keyword.strip())
         for item in all_results:
-            calculate_score(dummy, item)
+            score_keyword_result(keyword.strip(), item)
 
         all_results.sort(key=lambda r: r.match_score, reverse=True)
         total_ms = round((time.perf_counter() - t0) * 1000, 1)

@@ -201,6 +201,21 @@ def test_matcher_single_source_wild_cover_guard_and_all_bracket_title():
     assert calculate_score(req_sic, explicit_sic) >= 0.94
 
 
+def test_keyword_search_splits_artist_and_title_to_reach_100_percent():
+    from lyrx.core.matcher import score_keyword_result
+
+    jay = SearchResult(title="晴天", artists=["周杰伦"], duration=269000)
+    other = SearchResult(title="晴天", artists=["其他歌手"], duration=269000)
+    ed = SearchResult(title="Shape of You", artists=["Ed Sheeran"], duration=233000)
+
+    assert score_keyword_result("周杰伦 晴天", jay) == 1.0
+    assert score_keyword_result("晴天 周杰伦", jay) == 1.0
+    assert score_keyword_result("周杰伦晴天", jay) == 1.0
+    assert score_keyword_result("周杰伦 晴天", other) < 0.50
+    assert score_keyword_result("Ed Sheeran Shape of You", ed) == 1.0
+    assert score_keyword_result("晴天", jay) == 1.0
+
+
 # ---------------------------------------------------------------------------
 # 3. Track-Completeness Upgrade, View Projection Switches & Latency Fields
 # ---------------------------------------------------------------------------
