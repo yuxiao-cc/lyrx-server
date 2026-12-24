@@ -29,8 +29,9 @@ Thumbs.db
 # Vercel
 .vercel
 
-# Test files
-test_*.py
-debug_*.py
-verify_*.py
-crack_*.py
+# Scratch test files in repo root (keep tests/ tracked)
+/test_*.py
+/debug_*.py
+/verify_*.py
+/crack_*.py
+.pytest_cache/
