@@ -472,12 +472,42 @@
         </div>
 
         <div class="tabs">
-            <button class="tab active" id="tab-btn-lyrics" onclick="switchTab('lyrics')">获取歌词 (/api/v1/lyrics)</button>
-            <button class="tab" id="tab-btn-search" onclick="switchTab('search')">搜索歌曲 (/api/v1/search)</button>
+            <button class="tab active" id="tab-btn-search" onclick="switchTab('search')">搜索歌曲 (/api/v1/search)</button>
+            <button class="tab" id="tab-btn-lyrics" onclick="switchTab('lyrics')">获取歌词 (/api/v1/lyrics)</button>
+        </div>
+
+        <!-- 搜索歌曲 -->
+        <div id="search-panel" class="panel-container active">
+            <div class="card">
+                <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
+                    <div class="field" style="flex: 1; min-width: 240px;">
+                        <label>关键词 *</label>
+                        <input type="text" id="search-keyword" placeholder="歌名 / 歌手" onkeydown="if(event.key==='Enter') searchSongs()">
+                    </div>
+                    <div class="check-group" style="height: 34px;">
+                        <span class="group-label">搜索源:</span>
+                        <label class="check-label"><input type="checkbox" class="srch-src" value="QQMusic" checked> QQMusic</label>
+                        <label class="check-label"><input type="checkbox" class="srch-src" value="Netease" checked> Netease</label>
+                        <label class="check-label"><input type="checkbox" class="srch-src" value="Kugou" checked> Kugou</label>
+                        <label class="check-label"><input type="checkbox" class="srch-src" value="Lrclib" checked> Lrclib</label>
+                    </div>
+                    <button class="btn btn-primary" id="search-btn" onclick="searchSongs()">搜索</button>
+                </div>
+                <div id="search-telemetry"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h3 id="search-count-title">搜索结果</h3>
+                </div>
+                <div id="search-results" class="search-list">
+                    <div class="empty">暂无结果</div>
+                </div>
+            </div>
         </div>
 
         <!-- 获取歌词 -->
-        <div id="lyrics-panel" class="panel-container active">
+        <div id="lyrics-panel" class="panel-container">
             <div class="card">
                 <div class="form-grid">
                     <div class="field">
@@ -537,36 +567,6 @@
                         <div class="empty">暂无数据</div>
                     </div>
                     <div id="lyrics-raw" class="json-box" style="display: none;"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 搜索歌曲 -->
-        <div id="search-panel" class="panel-container">
-            <div class="card">
-                <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
-                    <div class="field" style="flex: 1; min-width: 240px;">
-                        <label>关键词 *</label>
-                        <input type="text" id="search-keyword" placeholder="歌名 / 歌手" onkeydown="if(event.key==='Enter') searchSongs()">
-                    </div>
-                    <div class="check-group" style="height: 34px;">
-                        <span class="group-label">搜索源:</span>
-                        <label class="check-label"><input type="checkbox" class="srch-src" value="QQMusic" checked> QQMusic</label>
-                        <label class="check-label"><input type="checkbox" class="srch-src" value="Netease" checked> Netease</label>
-                        <label class="check-label"><input type="checkbox" class="srch-src" value="Kugou" checked> Kugou</label>
-                        <label class="check-label"><input type="checkbox" class="srch-src" value="Lrclib" checked> Lrclib</label>
-                    </div>
-                    <button class="btn btn-primary" id="search-btn" onclick="searchSongs()">搜索</button>
-                </div>
-                <div id="search-telemetry"></div>
-            </div>
-
-            <div class="card">
-                <div class="card-header">
-                    <h3 id="search-count-title">搜索结果</h3>
-                </div>
-                <div id="search-results" class="search-list">
-                    <div class="empty">暂无结果</div>
                 </div>
             </div>
         </div>
