@@ -28,12 +28,14 @@ def make_track_cache_key(
     artist: str,
     duration_ms: int,
     prefer_sources: Sequence[str],
+    mode: str = "word",
 ) -> str:
-    """Build deterministic cache key scoped to track metadata and source priority."""
+    """Build deterministic cache key scoped to track metadata, source priority, and mode."""
     norm_title = (title or "").strip().lower()
     norm_artist = (artist or "").strip().lower()
     sources_sig = ",".join(prefer_sources)
-    raw = f"track|{norm_title}|{norm_artist}|{duration_ms // 1000}|{sources_sig}"
+    mode_suffix = "" if mode == "word" else f"|{mode}"
+    raw = f"track|{norm_title}|{norm_artist}|{duration_ms // 1000}|{sources_sig}{mode_suffix}"
     return "lyrx:t:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 

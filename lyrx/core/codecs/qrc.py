@@ -30,6 +30,7 @@ _LYRIC_ATTR_RE = re.compile(r'<Lyric_1[^>]*?LyricContent="([^"]*)"', re.DOTALL)
 
 _LINE_TIME_RE = re.compile(r"\[(\d+),(\d+)\]")
 _SYLLABLE_RE = re.compile(r"(.*?)\((\d+),(\d+)\)")
+_HEX_PAYLOAD_RE = re.compile(r"^(?:[0-9a-fA-F]{2})+$")
 
 
 def extract_qrc_cdata(response_text: str) -> Tuple[str, str, str]:
@@ -87,6 +88,35 @@ def decrypt_qrc(encrypted_hex: str) -> Optional[str]:
     except Exception as e:
         logger.debug("QRC decryption/decompression failed: %s", e)
         return None
+
+
+def decode_qrc_or_plain_track(raw_cdata: str) -> str:
+    """
+    Decode a QQ Music CDATA lyric track that may be either:
+    - Hex-encoded encrypted QRC (3DES+Zlib or 78 9c Zlib) wrapped in XML, or
+    - Plaintext LRC / XML (as returned in <contentts> translation blocks).
+    """
+    if not raw_cdata:
+        return ""
+
+    compact = raw_cdata.strip()
+    if not compact:
+        return ""
+
+    if compact.startswith("\ufeff"):
+        compact = compact[1:].strip()
+
+    # Check if payload is hex-encoded binary (remove incidental whitespace first)
+    hex_candidate = re.sub(r"\s+", "", compact)
+    if len(hex_candidate) >= 16 and _HEX_PAYLOAD_RE.fullmatch(hex_candidate):
+        decrypted = decrypt_qrc(hex_candidate)
+        if decrypted:
+            return extract_qrc_xml_content(decrypted).strip()
+        return ""
+
+    # Plaintext LRC or XML wrapper (e.g. QQ Music <contentts> translation track)
+    unescaped = html.unescape(compact)
+    return extract_qrc_xml_content(unescaped).strip()
 
 
 def _parse_qrc_syllable_line(line: str) -> Optional[LyricLine]:

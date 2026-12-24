@@ -2,11 +2,11 @@
 HTTP Request / Response Schemas (100% backward-compatible with v1 REST contract).
 """
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from lyrx.core.models import LyricsData, MatchInfo, SearchResult
+from lyrx.core.models import LyricMode, LyricsData, MatchInfo, SearchResult
 from lyrx.providers import DEFAULT_PROVIDER_ORDER
 
 
@@ -26,6 +26,10 @@ class LyricsRequest(BaseModel):
     # Optional direct candidate fetch
     source: Optional[str] = Field(default=None, description="Explicit provider name for direct ID fetch")
     source_id: Optional[str] = Field(default=None, description="Canonical provider song ID / hash")
+    # Track granularity & view switches
+    mode: LyricMode = Field(default="word", description="Lyric granularity: 'word' (syllables) or 'line' (LRC)")
+    include_translation: bool = Field(default=True, description="Include translation track when available")
+    include_romaji: bool = Field(default=True, description="Include romaji/phonetic track when available")
 
 
 class LyricsResponse(BaseModel):
@@ -36,6 +40,8 @@ class LyricsResponse(BaseModel):
     match: Optional[MatchInfo] = None
     lyrics: Optional[LyricsData] = None
     instrumental: bool = False
+    latency_ms: float = 0.0
+    provider_latencies_ms: Dict[str, float] = Field(default_factory=dict)
 
 
 class SearchRequest(BaseModel):
@@ -53,3 +59,5 @@ class SearchResponse(BaseModel):
 
     ok: bool
     results: List[SearchResult] = Field(default_factory=list)
+    latency_ms: float = 0.0
+    provider_latencies_ms: Dict[str, float] = Field(default_factory=dict)

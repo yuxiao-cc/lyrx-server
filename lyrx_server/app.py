@@ -90,6 +90,9 @@ def create_app(
                     album=request.album,
                     duration_ms=request.duration_ms,
                     force_refresh=request.force_refresh,
+                    mode=request.mode,
+                    include_translation=request.include_translation,
+                    include_romaji=request.include_romaji,
                 )
             except UnknownProviderError as e:
                 raise HTTPException(status_code=400, detail=str(e)) from e
@@ -105,6 +108,9 @@ def create_app(
             duration_ms=request.duration_ms,
             force_refresh=request.force_refresh,
             prefer_sources=request.prefer_sources,
+            mode=request.mode,
+            include_translation=request.include_translation,
+            include_romaji=request.include_romaji,
         )
         return LyricsResponse(**res.model_dump())
 
@@ -114,8 +120,16 @@ def create_app(
             raise HTTPException(status_code=400, detail="Keyword is required")
 
         lyrx_client: LyrxClient = fastapi_app.state.lyrx
-        results = await lyrx_client.search(keyword=request.keyword, sources=request.sources)
-        return SearchResponse(ok=True, results=results)
+        results, total_ms, prov_ms = await lyrx_client.search_detailed(
+            keyword=request.keyword,
+            sources=request.sources,
+        )
+        return SearchResponse(
+            ok=True,
+            results=results,
+            latency_ms=total_ms,
+            provider_latencies_ms=prov_ms,
+        )
 
     return fastapi_app
 

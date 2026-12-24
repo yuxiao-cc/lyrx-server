@@ -6,6 +6,7 @@ from .cache import CacheBackend, MemoryTTLCache, SQLiteCache, TieredLocalCache
 from .client import LyrxClient
 from .core.models import (
     LyricLine,
+    LyricMode,
     LyricResult,
     LyricsData,
     LyricSyllable,
@@ -26,6 +27,7 @@ __all__ = [
     "LyrxError",
     "ProviderUpstreamError",
     "UnknownProviderError",
+    "LyricMode",
     "LyricSyllable",
     "LyricLine",
     "LyricsData",

@@ -5,6 +5,7 @@ Zero network I/O, zero environment variables, zero web framework dependencies.
 
 from .models import (
     LyricLine,
+    LyricMode,
     LyricResult,
     LyricsData,
     LyricSyllable,
@@ -14,6 +15,7 @@ from .models import (
 )
 
 __all__ = [
+    "LyricMode",
     "LyricSyllable",
     "LyricLine",
     "LyricsData",

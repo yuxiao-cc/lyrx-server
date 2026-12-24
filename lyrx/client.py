@@ -2,21 +2,32 @@
 LyrxClient (L2 Pure Library Facade).
 
 Provides framework-free async access to:
-- Bounded concurrent multi-provider search (asyncio.gather)
-- Weighted candidate selection (match score + word-by-word + source priority)
+- Concurrent multi-provider search waiting for all user-selected sources (no race cutoff)
+- Actual track-completeness selection (prevents line-only results from preempting word-by-word)
+- View projection switches: mode ("word" | "line"), include_translation, include_romaji
 - Direct stateless lyrics fetch by (source, source_id)
-- Two-tier local cache (Memory TTLCache + SQLite) with in-flight Singleflight deduplication
+- Two-tier local cache (Memory TTLCache + SQLite) with Singleflight deduplication
+- End-to-end and per-provider latency telemetry (latency_ms, provider_latencies_ms)
 """
 
 import asyncio
 import logging
+import time
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import httpx
 
 from .cache import CacheBackend, TieredLocalCache, make_id_cache_key, make_track_cache_key
 from .core.matcher import calculate_score
-from .core.models import LyricResult, MatchInfo, SearchResult, TrackMetadata
+from .core.models import (
+    LyricMode,
+    LyricResult,
+    LyricsData,
+    MatchInfo,
+    SearchResult,
+    TrackMetadata,
+)
+from .core.normalizer import project_lyrics_view
 from .exceptions import ProviderUpstreamError, UnknownProviderError
 from .providers import BaseProvider, create_providers
 from .settings import LyrxSettings
@@ -81,24 +92,52 @@ class LyrxClient:
                 logger.warning("Ignoring unknown provider: %s", name)
         return resolved
 
-    async def search(
+    async def _timed_search_keyword(
+        self,
+        source_name: str,
+        keyword: str,
+    ) -> Tuple[str, float, object]:
+        t0 = time.perf_counter()
+        try:
+            res = await self._providers[source_name].search_keyword(keyword)
+            return source_name, round((time.perf_counter() - t0) * 1000, 1), res
+        except Exception as exc:
+            return source_name, round((time.perf_counter() - t0) * 1000, 1), exc
+
+    async def _timed_search_metadata(
+        self,
+        source_name: str,
+        metadata: TrackMetadata,
+    ) -> Tuple[str, float, object]:
+        t0 = time.perf_counter()
+        try:
+            res = await self._providers[source_name].search(metadata)
+            return source_name, round((time.perf_counter() - t0) * 1000, 1), res
+        except Exception as exc:
+            return source_name, round((time.perf_counter() - t0) * 1000, 1), exc
+
+    async def search_detailed(
         self,
         keyword: str,
         sources: Optional[Sequence[str]] = None,
-    ) -> List[SearchResult]:
-        """Concurrently search all specified providers and return results sorted by score."""
+    ) -> Tuple[List[SearchResult], float, Dict[str, float]]:
+        """Concurrently search all specified providers and return (results, latency_ms, provider_latencies_ms)."""
+        t0 = time.perf_counter()
         if not keyword or not keyword.strip():
-            return []
+            return [], 0.0, {}
 
         target_sources = self._resolve_sources(sources)
         if not target_sources:
-            return []
+            return [], 0.0, {}
 
-        tasks = [self._providers[name].search_keyword(keyword.strip()) for name in target_sources]
-        raw_outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+        tasks = [self._timed_search_keyword(name, keyword.strip()) for name in target_sources]
+        outcomes = await asyncio.gather(*tasks)
 
         all_results: List[SearchResult] = []
-        for src_name, outcome in zip(target_sources, raw_outcomes):
+        provider_latencies: Dict[str, float] = {}
+
+        for src_name, elapsed_ms, outcome in outcomes:
+            provider_latencies[src_name] = elapsed_ms
             if isinstance(outcome, ProviderUpstreamError):
                 logger.warning("Provider search error: %s", outcome)
                 continue
@@ -112,7 +151,48 @@ class LyrxClient:
             calculate_score(dummy, item)
 
         all_results.sort(key=lambda r: r.match_score, reverse=True)
-        return all_results
+        total_ms = round((time.perf_counter() - t0) * 1000, 1)
+        return all_results, total_ms, provider_latencies
+
+    async def search(
+        self,
+        keyword: str,
+        sources: Optional[Sequence[str]] = None,
+    ) -> List[SearchResult]:
+        """Concurrently search all specified providers and return results sorted by score."""
+        results, _, _ = await self.search_detailed(keyword=keyword, sources=sources)
+        return results
+
+    def _finalize_view(
+        self,
+        raw_result: LyricResult,
+        *,
+        t_start: float,
+        mode: LyricMode,
+        include_translation: bool,
+        include_romaji: bool,
+        override_message: Optional[str] = None,
+        override_provider_latencies: Optional[Dict[str, float]] = None,
+    ) -> LyricResult:
+        projected = project_lyrics_view(
+            raw_result.lyrics,
+            mode=mode,
+            include_translation=include_translation,
+            include_romaji=include_romaji,
+        )
+        return LyricResult(
+            ok=raw_result.ok,
+            message=override_message or raw_result.message,
+            match=raw_result.match,
+            lyrics=projected,
+            instrumental=raw_result.instrumental,
+            latency_ms=round((time.perf_counter() - t_start) * 1000, 2),
+            provider_latencies_ms=(
+                override_provider_latencies
+                if override_provider_latencies is not None
+                else dict(raw_result.provider_latencies_ms)
+            ),
+        )
 
     async def get_lyrics_by_id(
         self,
@@ -124,8 +204,12 @@ class LyrxClient:
         album: str = "",
         duration_ms: int = 0,
         force_refresh: bool = False,
+        mode: LyricMode = "word",
+        include_translation: bool = True,
+        include_romaji: bool = True,
     ) -> LyricResult:
         """Directly fetch lyrics from a specific provider by its canonical source_id."""
+        t0 = time.perf_counter()
         provider = self._providers.get(source)
         if provider is None:
             raise UnknownProviderError(source)
@@ -139,9 +223,23 @@ class LyrxClient:
             if cached is not None:
                 match_info, lyrics_data, is_inst = cached
                 if is_inst:
-                    return LyricResult(ok=True, message="instrumental", match=match_info, instrumental=True)
+                    return LyricResult(
+                        ok=True,
+                        message="instrumental",
+                        match=match_info,
+                        instrumental=True,
+                        latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+                    )
                 if lyrics_data is not None:
-                    return LyricResult(ok=True, message="cached", match=match_info, lyrics=lyrics_data)
+                    raw_hit = LyricResult(ok=True, message="cached", match=match_info, lyrics=lyrics_data)
+                    return self._finalize_view(
+                        raw_hit,
+                        t_start=t0,
+                        mode=mode,
+                        include_translation=include_translation,
+                        include_romaji=include_romaji,
+                        override_provider_latencies={},
+                    )
 
         artists = [a.strip() for a in artist.split(",") if a.strip()] if artist else []
         match_info = MatchInfo(
@@ -154,25 +252,61 @@ class LyrxClient:
             match_score=1.0,
         )
 
+        tf = time.perf_counter()
         try:
             lyrics_data, is_inst = await provider.fetch_lyrics_by_id(
                 source_id.strip(),
                 title=title,
                 duration_ms=duration_ms,
             )
+            fetch_ms = round((time.perf_counter() - tf) * 1000, 1)
         except ProviderUpstreamError as e:
+            fetch_ms = round((time.perf_counter() - tf) * 1000, 1)
             logger.warning("Direct lyric fetch upstream error: %s", e)
-            return LyricResult(ok=False, message="fetch_error", match=match_info)
+            return LyricResult(
+                ok=False,
+                message="fetch_error",
+                match=match_info,
+                latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+                provider_latencies_ms={source: fetch_ms},
+            )
 
+        prov_lat = {source: fetch_ms}
         if is_inst:
             self.cache.set(cache_key, (match_info, None, True))
-            return LyricResult(ok=True, message="instrumental", match=match_info, instrumental=True)
+            return LyricResult(
+                ok=True,
+                message="instrumental",
+                match=match_info,
+                instrumental=True,
+                latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+                provider_latencies_ms=prov_lat,
+            )
 
         if lyrics_data and lyrics_data.main:
             self.cache.set(cache_key, (match_info, lyrics_data, False))
-            return LyricResult(ok=True, message="matched", match=match_info, lyrics=lyrics_data)
+            raw_res = LyricResult(
+                ok=True,
+                message="matched",
+                match=match_info,
+                lyrics=lyrics_data,
+                provider_latencies_ms=prov_lat,
+            )
+            return self._finalize_view(
+                raw_res,
+                t_start=t0,
+                mode=mode,
+                include_translation=include_translation,
+                include_romaji=include_romaji,
+            )
 
-        return LyricResult(ok=True, message="no_lyrics", match=match_info)
+        return LyricResult(
+            ok=True,
+            message="no_lyrics",
+            match=match_info,
+            latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+            provider_latencies_ms=prov_lat,
+        )
 
     async def get_lyrics(
         self,
@@ -183,11 +317,15 @@ class LyrxClient:
         *,
         force_refresh: bool = False,
         prefer_sources: Optional[Sequence[str]] = None,
+        mode: LyricMode = "word",
+        include_translation: bool = True,
+        include_romaji: bool = True,
     ) -> LyricResult:
         """
-        Fetch best-matching lyrics across preferred providers using concurrent
-        search, weighted candidate ranking, two-tier caching, and Singleflight dedup.
+        Fetch best-matching lyrics across user-selected providers using full concurrent
+        search, actual track-completeness ranking, two-tier caching, and Singleflight dedup.
         """
+        t0 = time.perf_counter()
         if not title or not title.strip():
             return LyricResult(ok=False, message="invalid_request")
 
@@ -195,27 +333,58 @@ class LyrxClient:
         if not target_sources:
             return LyricResult(ok=False, message="no_match")
 
-        cache_key = make_track_cache_key(title, artist, duration_ms, target_sources)
+        word_key = make_track_cache_key(title, artist, duration_ms, target_sources, mode="word")
+        line_key = make_track_cache_key(title, artist, duration_ms, target_sources, mode="line")
+        primary_key = word_key if mode == "word" else line_key
+
         if not force_refresh:
-            cached = self.cache.get(cache_key)
+            # Always check full word-by-word cache first (satisfies both word and line modes)
+            cached = self.cache.get(word_key)
+            if cached is None and mode == "line":
+                cached = self.cache.get(line_key)
             if cached is not None:
                 match_info, lyrics_data, is_inst = cached
                 if is_inst:
-                    return LyricResult(ok=True, message="instrumental", match=match_info, instrumental=True)
+                    return LyricResult(
+                        ok=True,
+                        message="instrumental",
+                        match=match_info,
+                        instrumental=True,
+                        latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+                    )
                 if lyrics_data is not None:
-                    return LyricResult(ok=True, message="cached", match=match_info, lyrics=lyrics_data)
+                    raw_hit = LyricResult(ok=True, message="cached", match=match_info, lyrics=lyrics_data)
+                    return self._finalize_view(
+                        raw_hit,
+                        t_start=t0,
+                        mode=mode,
+                        include_translation=include_translation,
+                        include_romaji=include_romaji,
+                        override_provider_latencies={},
+                    )
 
-        # Singleflight deduplication for concurrent identical requests
-        if not force_refresh and cache_key in self._inflight:
-            return await asyncio.shield(self._inflight[cache_key])
+        # Singleflight deduplication across identical concurrent requests
+        if not force_refresh:
+            existing_flight = self._inflight.get(word_key) or (
+                self._inflight.get(line_key) if mode == "line" else None
+            )
+            if existing_flight is not None:
+                shared_raw = await asyncio.shield(existing_flight)
+                return self._finalize_view(
+                    shared_raw,
+                    t_start=t0,
+                    mode=mode,
+                    include_translation=include_translation,
+                    include_romaji=include_romaji,
+                )
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future[LyricResult] = loop.create_future()
         if not force_refresh:
-            self._inflight[cache_key] = future
+            self._inflight[primary_key] = future
 
         try:
-            result = await self._fetch_best_lyrics(
+            raw_result = await self._fetch_best_lyrics(
                 metadata=TrackMetadata(
                     title=title.strip(),
                     artist=artist.strip(),
@@ -223,33 +392,50 @@ class LyrxClient:
                     duration=duration_ms,
                 ),
                 target_sources=target_sources,
-                cache_key=cache_key,
+                word_key=word_key,
+                line_key=line_key,
+                mode=mode,
+                include_translation=include_translation,
+                include_romaji=include_romaji,
             )
             if not future.done():
-                future.set_result(result)
-            return result
+                future.set_result(raw_result)
+            return self._finalize_view(
+                raw_result,
+                t_start=t0,
+                mode=mode,
+                include_translation=include_translation,
+                include_romaji=include_romaji,
+            )
         except Exception as e:
             if not future.done():
                 future.set_exception(e)
             raise
         finally:
-            if not force_refresh and self._inflight.get(cache_key) is future:
-                self._inflight.pop(cache_key, None)
+            if not force_refresh and self._inflight.get(primary_key) is future:
+                self._inflight.pop(primary_key, None)
 
     async def _fetch_best_lyrics(
         self,
         *,
         metadata: TrackMetadata,
         target_sources: List[str],
-        cache_key: str,
+        word_key: str,
+        line_key: str,
+        mode: LyricMode,
+        include_translation: bool,
+        include_romaji: bool,
     ) -> LyricResult:
-        tasks = [self._providers[name].search(metadata) for name in target_sources]
-        raw_outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+        # 1. Wait for all selected sources concurrently (no premature race cancellation)
+        tasks = [self._timed_search_metadata(name, metadata) for name in target_sources]
+        outcomes = await asyncio.gather(*tasks)
 
         priority_rank = {name: idx for idx, name in enumerate(target_sources)}
+        provider_latencies: Dict[str, float] = {}
         qualified: List[Tuple[SearchResult, int]] = []
 
-        for src_name, outcome in zip(target_sources, raw_outcomes):
+        for src_name, elapsed_ms, outcome in outcomes:
+            provider_latencies[src_name] = elapsed_ms
             if isinstance(outcome, ProviderUpstreamError):
                 logger.warning("Auto-search upstream error: %s", outcome)
                 continue
@@ -267,36 +453,120 @@ class LyrxClient:
                 qualified.append((best, priority_rank[src_name]))
 
         if not qualified:
-            return LyricResult(ok=False, message="no_match")
+            return LyricResult(
+                ok=False,
+                message="no_match",
+                provider_latencies_ms=provider_latencies,
+            )
 
-        # Rank by match score (rounded to 0.01 band), word-by-word support, then source priority
-        qualified.sort(
-            key=lambda pair: (
-                round(pair[0].match_score, 2),
-                1 if pair[0].has_word_by_word else 0,
-                -pair[1],
-            ),
-            reverse=True,
-        )
+        # 2. Initial candidate ordering before lyric download
+        if mode == "word":
+            qualified.sort(
+                key=lambda pair: (
+                    round(pair[0].match_score, 2),
+                    1 if pair[0].has_word_by_word else 0,
+                    1 if (include_translation and pair[0].has_translation) else 0,
+                    -pair[1],
+                ),
+                reverse=True,
+            )
+        else:
+            qualified.sort(
+                key=lambda pair: (
+                    round(pair[0].match_score, 2),
+                    1 if (include_translation and pair[0].has_translation) else 0,
+                    -pair[1],
+                ),
+                reverse=True,
+            )
 
+        top_score = qualified[0][0].match_score
+        competitive_floor = max(self.settings.auto_match_threshold, top_score - 0.15)
+
+        # 3. Fetch lyrics and verify actual track completeness (avoid pseudo-word-by-word preemption)
+        fetched_pool: List[Tuple[MatchInfo, LyricsData, bool, bool, bool, int]] = []
         last_match: Optional[MatchInfo] = None
-        for candidate, _ in qualified:
+
+        for idx, (candidate, prio_rank) in enumerate(qualified):
+            if fetched_pool and candidate.match_score < competitive_floor:
+                break
+
             provider = self._providers[candidate.source]
             match_info = MatchInfo.from_search_result(candidate)
             last_match = match_info
 
+            tf = time.perf_counter()
             try:
                 lyrics_data, is_inst = await provider.fetch_lyrics(candidate)
+                fetch_ms = round((time.perf_counter() - tf) * 1000, 1)
+                provider_latencies[candidate.source] = round(
+                    provider_latencies.get(candidate.source, 0.0) + fetch_ms, 1
+                )
             except ProviderUpstreamError as e:
+                fetch_ms = round((time.perf_counter() - tf) * 1000, 1)
+                provider_latencies[candidate.source] = round(
+                    provider_latencies.get(candidate.source, 0.0) + fetch_ms, 1
+                )
                 logger.warning("Lyric fetch upstream error on candidate %s: %s", candidate.source, e)
                 continue
 
             if is_inst:
-                self.cache.set(cache_key, (match_info, None, True))
-                return LyricResult(ok=True, message="instrumental", match=match_info, instrumental=True)
+                self.cache.set(word_key, (match_info, None, True))
+                return LyricResult(
+                    ok=True,
+                    message="instrumental",
+                    match=match_info,
+                    instrumental=True,
+                    provider_latencies_ms=provider_latencies,
+                )
 
             if lyrics_data and lyrics_data.main:
-                self.cache.set(cache_key, (match_info, lyrics_data, False))
-                return LyricResult(ok=True, message="matched", match=match_info, lyrics=lyrics_data)
+                has_words = any(bool(ln.syllables) for ln in lyrics_data.main)
+                has_trans = bool(lyrics_data.translation)
+                has_roma = bool(lyrics_data.romaji)
+                fetched_pool.append((match_info, lyrics_data, has_words, has_trans, has_roma, prio_rank))
 
-        return LyricResult(ok=True, message="no_lyrics", match=last_match)
+                remaining_comp = [
+                    c for c, _ in qualified[idx + 1 :] if c.match_score >= competitive_floor
+                ]
+                missing_words = (
+                    mode == "word"
+                    and not has_words
+                    and any(c.has_word_by_word for c in remaining_comp)
+                )
+                missing_trans = (
+                    include_translation
+                    and not has_trans
+                    and any(c.has_translation for c in remaining_comp)
+                )
+                if not missing_words and not missing_trans:
+                    break
+
+        if fetched_pool:
+            fetched_pool.sort(
+                key=lambda item: (
+                    1 if (mode == "word" and item[2]) else 0,
+                    (1 if (include_translation and item[3]) else 0)
+                    + (1 if (include_romaji and item[4]) else 0),
+                    round(item[0].match_score, 2),
+                    -item[5],
+                ),
+                reverse=True,
+            )
+            best_match, best_lyrics, best_has_words, _, _, _ = fetched_pool[0]
+            target_cache_key = word_key if (best_has_words or mode == "word") else line_key
+            self.cache.set(target_cache_key, (best_match, best_lyrics, False))
+            return LyricResult(
+                ok=True,
+                message="matched",
+                match=best_match,
+                lyrics=best_lyrics,
+                provider_latencies_ms=provider_latencies,
+            )
+
+        return LyricResult(
+            ok=True,
+            message="no_lyrics",
+            match=last_match,
+            provider_latencies_ms=provider_latencies,
+        )

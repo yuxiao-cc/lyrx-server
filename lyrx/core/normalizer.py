@@ -10,7 +10,7 @@ Responsibilities:
 import re
 from typing import List, Optional, Tuple
 
-from .models import LyricLine, LyricsData
+from .models import LyricLine, LyricMode, LyricsData
 
 _INSTRUMENTAL_PATTERNS = (
     re.compile(r"纯音乐[，,\s]*请[您]?(?:欣赏|聆听)", re.IGNORECASE),
@@ -141,3 +141,54 @@ def zip_aligned_tracks(
             )
         )
     return paired
+
+
+def project_lyrics_view(
+    lyrics: Optional[LyricsData],
+    *,
+    mode: LyricMode = "word",
+    include_translation: bool = True,
+    include_romaji: bool = True,
+) -> Optional[LyricsData]:
+    """
+    Project cached full-track LyricsData according to caller switches without
+    mutating the underlying cached models.
+    """
+    if lyrics is None:
+        return None
+
+    strip_words = mode == "line"
+    strip_phonetics = not include_romaji
+
+    if not strip_words and not strip_phonetics:
+        projected_main = list(lyrics.main)
+    else:
+        projected_main = []
+        for line in lyrics.main:
+            if strip_words:
+                projected_main.append(
+                    line.model_copy(
+                        update={
+                            "syllables": [],
+                            "phonetic_text": None if strip_phonetics else line.phonetic_text,
+                        }
+                    )
+                )
+            else:
+                new_syls = [
+                    syl.model_copy(update={"phonetic_text": None}) for syl in line.syllables
+                ]
+                projected_main.append(
+                    line.model_copy(
+                        update={
+                            "syllables": new_syls,
+                            "phonetic_text": None,
+                        }
+                    )
+                )
+
+    return LyricsData(
+        main=projected_main,
+        translation=list(lyrics.translation) if include_translation else [],
+        romaji=list(lyrics.romaji) if include_romaji else [],
+    )

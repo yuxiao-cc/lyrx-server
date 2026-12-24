@@ -4,9 +4,11 @@ Pure Pydantic v2 schemas shared across core, providers, engine, and server layer
 Field names preserve 100% compatibility with the existing REST API contract.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
+
+LyricMode = Literal["word", "line"]
 
 
 class LyricSyllable(BaseModel):
@@ -98,3 +100,5 @@ class LyricResult(BaseModel):
     match: Optional[MatchInfo] = None
     lyrics: Optional[LyricsData] = None
     instrumental: bool = False
+    latency_ms: float = 0.0
+    provider_latencies_ms: Dict[str, float] = Field(default_factory=dict)

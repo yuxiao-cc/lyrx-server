@@ -9,9 +9,8 @@ from typing import List, Optional, Tuple
 import httpx
 
 from ..core.codecs.qrc import (
-    decrypt_qrc,
+    decode_qrc_or_plain_track,
     extract_qrc_cdata,
-    extract_qrc_xml_content,
     parse_qrc,
 )
 from ..core.models import LyricsData, SearchResult
@@ -119,23 +118,16 @@ class QQMusicProvider(BaseProvider):
         return results
 
     def _decode_response(self, response_text: str) -> Tuple[Optional[LyricsData], bool]:
-        main_hex, trans_hex, roma_hex = extract_qrc_cdata(response_text)
-        if not main_hex:
+        main_raw, trans_raw, roma_raw = extract_qrc_cdata(response_text)
+        if not main_raw:
             return None, False
 
-        dec_main = decrypt_qrc(main_hex)
-        if not dec_main:
-            return None, False
-
-        dec_trans = decrypt_qrc(trans_hex) if trans_hex else ""
-        dec_roma = decrypt_qrc(roma_hex) if roma_hex else ""
-
-        main_lrc = extract_qrc_xml_content(dec_main)
-        trans_lrc = extract_qrc_xml_content(dec_trans or "")
-        roma_lrc = extract_qrc_xml_content(dec_roma or "")
-
+        main_lrc = decode_qrc_or_plain_track(main_raw)
         if not main_lrc:
             return None, False
+
+        trans_lrc = decode_qrc_or_plain_track(trans_raw) if trans_raw else ""
+        roma_lrc = decode_qrc_or_plain_track(roma_raw) if roma_raw else ""
 
         lyrics = parse_qrc(main_lrc, trans_lrc, roma_lrc)
         if is_instrumental_lyrics(lyrics, main_lrc):

@@ -1,15 +1,18 @@
 """
-Track Metadata Matcher.
+Track Metadata Matcher (L0).
 
-Pure multi-dimensional scoring engine for candidate search results:
-- Traditional -> Simplified Chinese normalization (zhconv)
-- Bracket/decoration stripping & Kugou "Artist - Title" prefix stripping
-- Cover/remix guard to reject covers when original track is requested
-- Weighted title (1.0), artist (1.0), duration (1.0), album (0.4) scoring
+Multi-dimensional scoring engine for candidate search results:
+- Traditional -> Simplified Chinese (zhconv) + Unicode NFKC + punctuation folding
+- Bracket/decoration stripping & multi-artist prefix stripping ("Artist - Title")
+- Symmetric version-tag verification (Live / Remix / 3D-FX / Acoustic / Language Ver / Cover / Instrumental)
+- Multi-artist & bracketed-alias set matching
+- Character-level fuzzy similarity fallback (difflib.SequenceMatcher)
 """
 
+import difflib
 import re
-from typing import List, Optional
+import unicodedata
+from typing import List, Optional, Sequence, Set, Tuple
 
 from .models import SearchResult, TrackMetadata
 
@@ -33,39 +36,108 @@ SCORE_LOW = 2
 SCORE_NO_MATCH = 0
 MAX_SINGLE_SCORE = 7
 
-_BRACKETS_RE = re.compile(r"[\(\[【（].*?[\)\]】）]")
+_BRACKETS_RE = re.compile(r"[\(\[【（](.*?)[\)\]】）]")
 _FEAT_RE = re.compile(r"\b(?:feat\.?|ft\.?)\s+.*$", re.IGNORECASE)
 _WHITESPACE_RE = re.compile(r"\s+")
-_COVER_MARKERS = ("原唱", "翻唱", "cover")
-_ARTIST_SPLIT_RE = re.compile(r"[,、/&]+")
+_APOSTROPHE_RE = re.compile(r"['’`´]")
+_PUNCT_RE = re.compile(r"[^\w\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+", re.UNICODE)
+_ARTIST_SPLIT_RE = re.compile(r"[,、/&×]+|\b(?:feat\.?|ft\.?|with)\b", re.IGNORECASE)
+
+# Version tag detectors: symmetric difference between query and candidate triggers penalty
+_VERSION_TAG_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("cover", re.compile(r"(?:原唱|翻唱|\bcover\b)", re.IGNORECASE)),
+    (
+        "instrumental",
+        re.compile(
+            r"(?:\binstrumental\b|\boff[\s-]*vocal\b|\bkaraoke\b|伴奏|纯音乐|卡拉ok|消音)",
+            re.IGNORECASE,
+        ),
+    ),
+    ("live", re.compile(r"(?:\blive\b|现场版?|演唱会)", re.IGNORECASE)),
+    (
+        "remix",
+        re.compile(
+            r"(?:\bremix\b|\brmx\b|\bdj\b|\bbootleg\b|\bmashup\b|\bvip\s*mix\b|dj版)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "fx",
+        re.compile(
+            r"(?:\b3d\b|3d环绕|\b8d\b|环绕版?|慢摇|车载|加快版?|降调|升调|sped[\s-]*up|slowed|\breverb\b|\bnightcore\b|bass[\s-]*boost)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "acoustic",
+        re.compile(
+            r"(?:\bacoustic(?:\s+version|\s+ver\.?)?\b|\bunplugged\b|不插电|木吉他版|钢琴版|\bpiano\s*ver)",
+            re.IGNORECASE,
+        ),
+    ),
+    ("lang_jp", re.compile(r"(?:\bjp\s*ver|\bjapanese\s*ver|日语版|日文版)", re.IGNORECASE)),
+    ("lang_kr", re.compile(r"(?:\bkr\s*ver|\bkorean\s*ver|韩语版|韩文版)", re.IGNORECASE)),
+    ("lang_en", re.compile(r"(?:\ben\s*ver|\benglish\s*ver|英语版|英文版)", re.IGNORECASE)),
+    (
+        "lang_cn",
+        re.compile(r"(?:\bcn\s*ver|\bchinese\s*ver|\bmandarin\s*ver|国语版|中文版)", re.IGNORECASE),
+    ),
+    ("lang_hk", re.compile(r"(?:\bcantonese\s*ver|粤语版)", re.IGNORECASE)),
+    ("short", re.compile(r"(?:\btv[\s-]*size\b|\bshort\s*ver|铃声版?|片段|试听版|\bdemo\b)", re.IGNORECASE)),
+)
+
+_HARD_REJECT_TAGS = {"cover", "instrumental"}
 
 
 def to_simplified(text: str) -> str:
-    """Convert traditional Chinese characters to simplified Chinese."""
+    """Convert traditional Chinese to simplified Chinese and apply Unicode NFKC."""
     if not text:
         return ""
+    norm = unicodedata.normalize("NFKC", text)
     if HAS_ZHCONV:
-        return zhconv.convert(text, "zh-cn")
-    return text
+        return zhconv.convert(norm, "zh-cn")
+    return norm
+
+
+def fold_punctuation(text: str) -> str:
+    """Normalize case, simplified script, apostrophes, and punctuation spacing."""
+    if not text:
+        return ""
+    s = to_simplified(text).lower()
+    s = _APOSTROPHE_RE.sub("", s)
+    s = _PUNCT_RE.sub(" ", s)
+    return _WHITESPACE_RE.sub(" ", s).strip()
+
+
+def extract_version_tags(text: str) -> Set[str]:
+    """Extract semantic recording/version tags (Live, Remix, 3D, JP Ver, Cover, etc.)."""
+    if not text:
+        return set()
+    norm = to_simplified(text).lower()
+    tags: Set[str] = set()
+    for tag_name, pattern in _VERSION_TAG_RULES:
+        if pattern.search(norm):
+            tags.add(tag_name)
+    return tags
 
 
 def get_core_name(name: str) -> str:
-    """Extract normalized core name by stripping brackets and common decorations."""
+    """Extract normalized core title by stripping brackets, feat., and version suffixes."""
     if not name:
         return ""
     result = to_simplified(name).lower()
-    result = _BRACKETS_RE.sub("", result)
-    result = _FEAT_RE.sub("", result)
-    result = result.replace("acoustic version", "")
-    result = result.replace("live", "")
-    result = _WHITESPACE_RE.sub(" ", result)
-    return result.strip(" -–—_")
+    result = _BRACKETS_RE.sub(" ", result)
+    result = _FEAT_RE.sub(" ", result)
+    for tag_name, pattern in _VERSION_TAG_RULES:
+        if tag_name in ("live", "acoustic"):
+            result = pattern.sub(" ", result)
+    return fold_punctuation(result)
 
 
-def strip_artist_prefix(title: str, artists: List[str]) -> str:
+def strip_artist_prefix(title: str, artists: Sequence[str]) -> str:
     """
-    Strip leading 'Artist - Title' or 'Artist-Title' prefix commonly returned
-    by Kugou for English/remix tracks when the prefix matches a known artist.
+    Strip leading 'Artist - Title' or 'Artist1 & Artist2 - Title' prefix
+    commonly returned by Kugou and Lrclib.
     """
     if not title or not artists:
         return title
@@ -73,8 +145,18 @@ def strip_artist_prefix(title: str, artists: List[str]) -> str:
     norm_title = to_simplified(title).strip()
     lower_title = norm_title.lower()
 
-    for artist in artists:
-        norm_artist = to_simplified(artist).strip().lower()
+    candidates: List[str] = []
+    clean_artists = [to_simplified(a).strip() for a in artists if a and a.strip()]
+    candidates.extend(clean_artists)
+    if len(clean_artists) > 1:
+        candidates.append(" & ".join(clean_artists))
+        candidates.append(", ".join(clean_artists))
+        candidates.append("、".join(clean_artists))
+
+    candidates.sort(key=len, reverse=True)
+
+    for artist_str in candidates:
+        norm_artist = artist_str.lower()
         if not norm_artist:
             continue
         if lower_title.startswith(norm_artist):
@@ -86,82 +168,133 @@ def strip_artist_prefix(title: str, artists: List[str]) -> str:
     return title
 
 
-def _has_cover_marker(text: str) -> bool:
-    lower = to_simplified(text).lower()
-    return any(marker in lower for marker in _COVER_MARKERS)
+def _expand_artist_aliases(artists: Sequence[str]) -> List[Set[str]]:
+    """
+    Parse artist strings into normalized alias sets per artist entity.
+    Example: ["周杰伦 (Jay Chou)"] -> [{"周杰伦", "jay chou"}]
+             ["The Kid LAROI & Justin Bieber"] -> [{"the kid laroi"}, {"justin bieber"}]
+    """
+    entities: List[Set[str]] = []
+    for raw_item in artists:
+        if not raw_item or not raw_item.strip():
+            continue
+        for chunk in _ARTIST_SPLIT_RE.split(raw_item):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            aliases: Set[str] = set()
+            for bracket_content in _BRACKETS_RE.findall(chunk):
+                folded_alias = fold_punctuation(bracket_content)
+                if folded_alias:
+                    aliases.add(folded_alias)
+            outside = fold_punctuation(_BRACKETS_RE.sub(" ", chunk))
+            if outside:
+                aliases.add(outside)
+            if aliases:
+                entities.append(aliases)
+    return entities
 
 
 def calculate_name_score(
     track_name: str,
     result_name: str,
-    track_artists: Optional[List[str]] = None,
-    result_artists: Optional[List[str]] = None,
-) -> int:
-    """Calculate title/album match score (0..7)."""
+    track_artists: Optional[Sequence[str]] = None,
+    result_artists: Optional[Sequence[str]] = None,
+    *,
+    check_version_tags: bool = True,
+) -> Tuple[int, Set[str]]:
+    """Calculate title/album match score (0..7) and mismatched version tags."""
     if not track_name or not result_name:
-        return SCORE_NO_MATCH
+        return SCORE_NO_MATCH, set()
 
-    # Reject obvious cover versions when the user did not ask for a cover
-    if _has_cover_marker(result_name) and not _has_cover_marker(track_name):
-        return SCORE_NO_MATCH
-
-    name1_raw = to_simplified(track_name).lower().strip()
-    name2_raw = to_simplified(result_name).lower().strip()
-
-    if name1_raw == name2_raw:
-        return SCORE_PERFECT
-
-    # Strip artist prefix if present (e.g. Kugou "Ed Sheeran-Shape Of You (...)")
     known_artists = list(track_artists or []) + list(result_artists or [])
     result_unprefixed = strip_artist_prefix(result_name, known_artists)
 
-    name1_clean = get_core_name(track_name)
-    name2_clean = get_core_name(result_unprefixed)
-    if not name1_clean or not name2_clean:
-        return SCORE_NO_MATCH
+    diff_tags: Set[str] = set()
+    if check_version_tags:
+        track_tags = extract_version_tags(track_name)
+        result_tags = extract_version_tags(result_unprefixed)
+        diff_tags = track_tags ^ result_tags
+        if diff_tags & _HARD_REJECT_TAGS:
+            return SCORE_NO_MATCH, diff_tags
 
-    if name1_clean == name2_clean:
-        return SCORE_VERY_HIGH
+    raw1 = fold_punctuation(track_name)
+    raw2 = fold_punctuation(result_unprefixed)
 
-    if name2_clean in name1_raw or (len(name1_clean) >= 2 and name1_clean in name2_clean):
-        return SCORE_HIGH
+    base_score = SCORE_NO_MATCH
+    if raw1 and raw1 == raw2:
+        base_score = SCORE_PERFECT
+    else:
+        clean1 = get_core_name(track_name)
+        clean2 = get_core_name(result_unprefixed)
+        if not clean1 or not clean2:
+            return SCORE_NO_MATCH, diff_tags
 
-    return SCORE_NO_MATCH
+        if clean1 == clean2:
+            base_score = SCORE_VERY_HIGH
+        elif clean2 in raw1 or (len(clean1) >= 2 and clean1 in clean2):
+            base_score = SCORE_HIGH
+        else:
+            ratio = difflib.SequenceMatcher(
+                None, clean1.replace(" ", ""), clean2.replace(" ", "")
+            ).ratio()
+            if ratio >= 0.88:
+                base_score = SCORE_HIGH
+            elif ratio >= 0.76:
+                base_score = SCORE_MEDIUM
+
+    if diff_tags and base_score > SCORE_LOW:
+        base_score = SCORE_LOW
+
+    return base_score, diff_tags
 
 
 def calculate_artist_score(
-    track_artists: List[str],
+    track_artists: Sequence[str],
     track_title: str,
-    result_artists: List[str],
+    result_artists: Sequence[str],
 ) -> int:
-    """Calculate artist match score (0..7)."""
-    if not result_artists:
+    """Calculate artist match score (0..7) supporting multi-artist and bilingual aliases."""
+    res_entities = _expand_artist_aliases(result_artists)
+    if not res_entities:
         return SCORE_NO_MATCH
 
-    list1 = [to_simplified(a).strip().lower() for a in track_artists if a and a.strip()]
-    list2 = [to_simplified(a).strip().lower() for a in result_artists if a and a.strip()]
+    trk_entities = _expand_artist_aliases(track_artists)
 
-    if list1 and list2:
-        match_count = sum(1 for artist in list2 if artist in list1)
+    if trk_entities:
+        matched_trk = sum(
+            1
+            for t_aliases in trk_entities
+            if any(bool(t_aliases & r_aliases) for r_aliases in res_entities)
+        )
+        matched_res = sum(
+            1
+            for r_aliases in res_entities
+            if any(bool(r_aliases & t_aliases) for t_aliases in trk_entities)
+        )
 
-        if match_count == len(list1) == len(list2):
+        if matched_trk == len(trk_entities) and matched_res == len(res_entities):
             return SCORE_PERFECT
 
-        if len(list1) > 5 and ("various" in list2[0] or "群星" in list2[0]):
+        first_res = next(iter(res_entities[0]), "")
+        if len(trk_entities) > 5 and ("various" in first_res or "群星" in first_res):
             return SCORE_VERY_HIGH
 
-        if len(list1) == 1 and len(list2) > 1 and list1[0].startswith(list2[0]):
-            return SCORE_HIGH
+        if matched_trk == len(trk_entities) and matched_trk >= 1:
+            return SCORE_VERY_HIGH if len(trk_entities) > 1 else SCORE_MEDIUM
 
-        if match_count == 1 and len(list1) == 1:
-            return SCORE_MEDIUM
+        if len(trk_entities) == 1:
+            t_only = next(iter(trk_entities[0]), "")
+            r_first = next(iter(res_entities[0]), "")
+            if t_only and r_first and (t_only.startswith(r_first) or r_first.startswith(t_only)):
+                return SCORE_HIGH
 
-        if match_count >= 1:
-            return SCORE_LOW
-    elif not list1 and list2:
-        normalized_title = to_simplified(track_title).lower()
-        for result_artist in list2:
-            if result_artist in normalized_title:
+        if matched_trk >= 1:
+            return SCORE_HIGH if matched_trk / len(trk_entities) >= 0.5 else SCORE_LOW
+    else:
+        folded_title = fold_punctuation(track_title)
+        for r_aliases in res_entities:
+            if any(alias and alias in folded_title for alias in r_aliases):
                 return SCORE_HIGH
 
     return SCORE_NO_MATCH
@@ -188,16 +321,30 @@ def calculate_duration_score(track_duration: int, result_duration: int) -> int:
 
 def calculate_score(track: TrackMetadata, result: SearchResult) -> float:
     """Calculate overall weighted match score (0.0..1.0) and store on result.match_score."""
-    track_artists = [a.strip() for a in _ARTIST_SPLIT_RE.split(track.artist) if a.strip()] if track.artist else []
+    track_artists = (
+        [a.strip() for a in _ARTIST_SPLIT_RE.split(track.artist) if a.strip()]
+        if track.artist
+        else []
+    )
+    result_artist_inputs = list(result.artists)
+    if result.artist_string and result.artist_string not in result_artist_inputs:
+        result_artist_inputs.append(result.artist_string)
 
-    name_score = calculate_name_score(
+    name_score, diff_tags = calculate_name_score(
         track.title,
         result.title,
         track_artists=track_artists,
-        result_artists=result.artists,
+        result_artists=result_artist_inputs,
+        check_version_tags=True,
     )
     artist_score = calculate_artist_score(track_artists, track.title, result.artists)
-    album_score = calculate_name_score(track.album, result.album) if (track.album and result.album) else 0
+    album_score = 0
+    if track.album and result.album:
+        album_score, _ = calculate_name_score(
+            track.album,
+            result.album,
+            check_version_tags=False,
+        )
     duration_score = calculate_duration_score(track.duration, result.duration)
 
     total_score = name_score * WEIGHT_NAME + artist_score * WEIGHT_ARTIST
@@ -211,5 +358,15 @@ def calculate_score(track: TrackMetadata, result: SearchResult) -> float:
         total_score += duration_score * WEIGHT_DURATION
         max_possible += MAX_SINGLE_SCORE * WEIGHT_DURATION
 
-    result.match_score = total_score / max_possible if max_possible > 0 else 0.0
+    raw_ratio = total_score / max_possible if max_possible > 0 else 0.0
+
+    if diff_tags & _HARD_REJECT_TAGS:
+        raw_ratio *= 0.50
+    elif diff_tags:
+        raw_ratio *= 0.68
+
+    if track.duration > 0 and result.duration > 0 and abs(track.duration - result.duration) >= 45000:
+        raw_ratio *= 0.75
+
+    result.match_score = round(raw_ratio, 6)
     return result.match_score
