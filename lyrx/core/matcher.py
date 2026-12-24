@@ -176,14 +176,24 @@ def get_core_name(name: str) -> str:
     """Extract normalized core title by stripping brackets, feat., and version suffixes."""
     if not name:
         return ""
-    result = _strip_latin_diacritics(to_simplified(name)).lower()
-    result = _BRACKETS_RE.sub(" ", result)
+    norm = _strip_latin_diacritics(to_simplified(name)).lower()
+    result = _BRACKETS_RE.sub(" ", norm)
     result = _FEAT_RE.sub(" ", result)
     result = _NAMED_VER_RE.sub(" ", result)
     for tag_name, pattern in _VERSION_TAG_RULES:
         if tag_name in ("live", "acoustic"):
             result = pattern.sub(" ", result)
-    return fold_punctuation(result)
+    folded = fold_punctuation(result)
+    if folded:
+        return folded
+
+    # Fallback when the entire song title lives inside parentheses, e.g. "(sic)" or "(sic) (Explicit)"
+    bracket_segments = _BRACKETS_RE.findall(norm)
+    for seg in bracket_segments:
+        candidate = fold_punctuation(seg)
+        if candidate and candidate not in _NAMED_VER_IGNORED:
+            return candidate
+    return ""
 
 
 def strip_artist_prefix(title: str, artists: Sequence[str]) -> str:
@@ -355,6 +365,35 @@ def calculate_artist_score(
 
         if matched_trk >= 1:
             return SCORE_HIGH if matched_trk / len(trk_entities) >= 0.5 else SCORE_LOW
+
+        # Character-level fuzzy fallback for minor transliteration/Shinjitai differences
+        # (e.g. '久石譲' vs '久石让', 'Shawn Mendes' vs 'Shawn Mendez')
+        best_ratio = 0.0
+        shared_cjk_prefix = False
+        for t_aliases in trk_entities:
+            for t_str in t_aliases:
+                t_compact = t_str.replace(" ", "")
+                if len(t_compact) < 2:
+                    continue
+                for r_aliases in res_entities:
+                    for r_str in r_aliases:
+                        r_compact = r_str.replace(" ", "")
+                        if not r_compact:
+                            continue
+                        ratio = difflib.SequenceMatcher(None, t_compact, r_compact).ratio()
+                        if ratio > best_ratio:
+                            best_ratio = ratio
+                        if (
+                            len(t_compact) >= 3
+                            and len(r_compact) >= 3
+                            and t_compact[:2] == r_compact[:2]
+                            and _CJK_RUN_RE.fullmatch(t_compact[:2])
+                        ):
+                            shared_cjk_prefix = True
+        if best_ratio >= 0.84:
+            return SCORE_HIGH
+        if best_ratio >= 0.65 and shared_cjk_prefix:
+            return SCORE_MEDIUM
     else:
         folded_title = fold_punctuation(track_title)
         for r_aliases in res_entities:
@@ -431,6 +470,11 @@ def calculate_score(track: TrackMetadata, result: SearchResult) -> float:
 
     if track.duration > 0 and result.duration > 0 and abs(track.duration - result.duration) >= 45000:
         raw_ratio *= 0.75
+
+    # Guard against unmarked wild covers when caller explicitly specified an artist
+    # and the candidate artist has zero overlap/similarity (artist_score == 0)
+    if track_artists and result.artists and artist_score == SCORE_NO_MATCH:
+        raw_ratio *= 0.78
 
     result.match_score = round(raw_ratio, 6)
     return result.match_score

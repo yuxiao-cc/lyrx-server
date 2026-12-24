@@ -180,6 +180,27 @@ def test_matcher_named_twin_ver_compound_gem_artist_and_latin_diacritics():
     assert calculate_score(kana_req, kana_diff) < 1.0
 
 
+def test_matcher_single_source_wild_cover_guard_and_all_bracket_title():
+    # 1) Unmarked cover with unrelated artist ('方珍妮') must fall below 0.60 even if title+duration match
+    req_3d = TrackMetadata(title="3D", artist="Jung Kook, Jack Harlow", duration=201812)
+    wild_cover = SearchResult(
+        title="3D 【Jung Kook&Jack Harlow】",
+        artists=["方珍妮", "肉米脆皮酥"],
+        duration=201800,
+    )
+    assert calculate_score(req_3d, wild_cover) < 0.60
+
+    # Japanese Shinjitai '久石譲' vs Simplified '久石让' is NOT penalized as unrelated
+    req_hisaishi = TrackMetadata(title="Summer", artist="久石譲", duration=386000)
+    cn_hisaishi = SearchResult(title="Summer", artists=["久石让"], duration=386000)
+    assert calculate_score(req_hisaishi, cn_hisaishi) >= 0.80
+
+    # 2) All-bracket song title '(sic)' retains 'sic' core when compared against '(sic) (Explicit)'
+    req_sic = TrackMetadata(title="(sic)", artist="Slipknot", duration=200000)
+    explicit_sic = SearchResult(title="(sic) (Explicit)", artists=["Slipknot"], duration=200000)
+    assert calculate_score(req_sic, explicit_sic) >= 0.94
+
+
 # ---------------------------------------------------------------------------
 # 3. Track-Completeness Upgrade, View Projection Switches & Latency Fields
 # ---------------------------------------------------------------------------
