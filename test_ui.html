@@ -638,10 +638,21 @@
             }
         }
 
+        let lastSearchResults = [];
+
         function displayLyrics(lyricsData) {
             const lines = lyricsData.main || [];
             const trans = lyricsData.translation || [];
             const romaji = lyricsData.romaji || [];
+
+            const transByTime = new Map();
+            trans.forEach(item => {
+                if (item.plain_text) transByTime.set(item.start_time, item.plain_text);
+            });
+            const romajiByTime = new Map();
+            romaji.forEach(item => {
+                if (item.plain_text) romajiByTime.set(item.start_time, item.plain_text);
+            });
 
             let html = `<h3>🎤 歌词内容 (${lines.length} 行)</h3>`;
 
@@ -650,15 +661,8 @@
                 const text = line.plain_text || '';
                 const syllableCount = line.syllables ? line.syllables.length : 0;
 
-                let transText = '';
-                if (trans.length > index && trans[index].plain_text) {
-                    transText = trans[index].plain_text;
-                }
-
-                let romajiText = line.phonetic_text || '';
-                if (!romajiText && romaji.length > index && romaji[index].plain_text) {
-                    romajiText = romaji[index].plain_text;
-                }
+                const transText = transByTime.get(line.start_time) || '';
+                const romajiText = line.phonetic_text || romajiByTime.get(line.start_time) || '';
 
                 html += `
                     <div class="lyric-line">
@@ -729,6 +733,7 @@
         }
 
         function displaySearchResults(results) {
+            lastSearchResults = results;
             let html = '';
 
             results.forEach((r, index) => {
@@ -749,9 +754,48 @@
             document.getElementById('search-results').innerHTML = html;
         }
 
-        function selectSearchResult(index, element) {
+        async function selectSearchResult(index, element) {
             document.querySelectorAll('.search-result-item').forEach(e => e.classList.remove('selected'));
             element.classList.add('selected');
+            const item = lastSearchResults[index];
+            if (!item || !item.source || !item.source_id) return;
+
+            const server = document.getElementById('lyrics-server').value;
+            document.getElementById('lyrics-title').value = item.title || '';
+            document.getElementById('lyrics-artist').value = item.artist_string || (item.artists || []).join(', ');
+            document.getElementById('lyrics-album').value = item.album || '';
+            document.getElementById('lyrics-duration').value = item.duration || 0;
+
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.panel-container').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.tab')[1]?.classList.add('active');
+            document.getElementById('lyrics-panel').classList.add('active');
+
+            document.getElementById('lyrics-content').innerHTML = `<h3>🎤 歌词内容</h3><div class="loading"><div class="spinner"></div></div>`;
+            try {
+                const body = {
+                    source: item.source,
+                    source_id: item.source_id,
+                    title: item.title || '',
+                    artist: item.artist_string || (item.artists || []).join(', '),
+                    album: item.album || '',
+                    duration_ms: item.duration || 0
+                };
+                const resp = await fetch(`${server}/api/v1/lyrics`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                const data = await resp.json();
+                if (data.ok && data.lyrics && data.lyrics.main && data.lyrics.main.length > 0) {
+                    showStatus(`已直取歌词 (${item.source}:${item.source_id})`);
+                    displayLyrics(data.lyrics);
+                } else {
+                    document.getElementById('lyrics-content').innerHTML = `<h3>🎤 歌词内容</h3><p style="color: var(--text-secondary);">${data.message || '无歌词内容'}</p>`;
+                }
+            } catch (err) {
+                showStatus('直取歌词失败: ' + err.message, true);
+            }
         }
 
         // Auto-detect server URL and initial health check

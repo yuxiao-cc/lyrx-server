@@ -5,7 +5,7 @@ Locks the external JSON schema of existing endpoints before modular refactoring.
 
 from fastapi.testclient import TestClient
 
-from app.api import app
+from lyrx_server.app import app
 
 
 def test_health_endpoint_contract():

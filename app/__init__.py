@@ -1,3 +1,0 @@
-"""
-LyrX Server Application
-"""
