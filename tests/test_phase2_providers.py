@@ -150,3 +150,43 @@ async def test_lrclib_provider_handles_404_gracefully_and_500_as_error():
         with pytest.raises(ProviderUpstreamError) as exc_info:
             await provider.fetch_lyrics_by_id("500")
         assert exc_info.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_kugou_search_queries_title_first_and_falls_back_when_artist_missing():
+    from lyrx.core.models import TrackMetadata
+
+    seen_keywords = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        kw = request.url.params.get("keyword", "")
+        seen_keywords.append(kw)
+        if kw == "Shape of You":
+            return httpx.Response(
+                200,
+                json={
+                    "status": 1,
+                    "data": {
+                        "info": [
+                            {
+                                "songname": "Shape of You",
+                                "singername": "Ed Sheeran",
+                                "album_name": "÷",
+                                "duration": 233,
+                                "hash": "B6A303",
+                            }
+                        ]
+                    },
+                },
+            )
+        return httpx.Response(200, json={"status": 1, "data": {"info": []}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = KugouProvider(client)
+        results = await provider.search(
+            TrackMetadata(title="Shape of You", artist="Ed Sheeran", duration=233712)
+        )
+
+    assert seen_keywords == ["Shape of You"]
+    assert len(results) == 1
+    assert results[0].source_id == "B6A303"

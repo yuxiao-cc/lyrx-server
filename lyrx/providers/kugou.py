@@ -9,7 +9,7 @@ from typing import List, Optional, Tuple
 import httpx
 
 from ..core.codecs.krc import decrypt_krc, parse_krc
-from ..core.models import LyricsData, SearchResult
+from ..core.models import LyricsData, SearchResult, TrackMetadata
 from ..core.normalizer import align_tracks, is_instrumental_lyrics
 from ..exceptions import ProviderUpstreamError
 from .base import BaseProvider
@@ -31,6 +31,41 @@ class KugouProvider(BaseProvider):
     @property
     def description(self) -> str:
         return "Kugou Music - Chinese music platform"
+
+    async def search(self, metadata: TrackMetadata) -> List[SearchResult]:
+        """
+        Search Kugou by track metadata.
+
+        Kugou's mobilecdn endpoint performs strict title-weighted matching on
+        multi-word English queries, so concatenating 'title artist' often returns
+        only bootlegs/covers whose title literally includes the artist name.
+        Querying by title first avoids this; if no candidate matches the artist,
+        fall back to 'title artist' for generic song titles.
+        """
+        title_results = await self.search_keyword(metadata.title.strip())
+        if not metadata.artist.strip():
+            return title_results
+
+        artist_lower = metadata.artist.strip().lower()
+        has_artist_hit = any(
+            artist_lower in (r.artist_string or "").lower()
+            or any(artist_lower in a.lower() for a in r.artists)
+            for r in title_results
+        )
+        if has_artist_hit:
+            return title_results
+
+        combined = f"{metadata.title} {metadata.artist}".strip()
+        combined_results = await self.search_keyword(combined)
+        # Merge unique results by source_id while keeping title_results first
+        seen = {r.source_id for r in title_results if r.source_id}
+        merged = list(title_results)
+        for item in combined_results:
+            if not item.source_id or item.source_id not in seen:
+                merged.append(item)
+                if item.source_id:
+                    seen.add(item.source_id)
+        return merged
 
     async def search_keyword(self, keyword: str) -> List[SearchResult]:
         try:
