@@ -34,6 +34,12 @@
 
 ```bash
 cd lyrx-server
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+source .venv/bin/activate
 
 # 方式一：安装完整依赖（核心库 + 本地 HTTP 服务）
 pip install -r requirements.txt

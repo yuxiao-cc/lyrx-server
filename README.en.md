@@ -34,6 +34,12 @@ It can be used directly in Python as a framework-free async library (`lyrx`), or
 
 ```bash
 cd lyrx-server
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+source .venv/bin/activate
 
 # Option 1: Full installation (core library + local HTTP server)
 pip install -r requirements.txt
